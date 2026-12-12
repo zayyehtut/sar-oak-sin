@@ -75,26 +75,33 @@ Every translated or polished chapter must follow the 7-Dimension Smoothness Fram
 4. Create `<Book Title> (MM)` (`gdocs mutate create`), move into `<Book Title>/`, rename Tab 1 to `🗺️ Briefing & Map`, create `📖 Glossary & Concepts`.
 5. Lock register (`modern` default for non-fiction/business/tech/modern fiction; `literary` for formal history/classics; dialogue always spoken).
 6. Extract Opening Session (1–2 core chapters with `--skip-opener-cover`), translate in parallel via isolated subagents (`1 subagent per chapter` following the 7-Dimension framework), polish until `book_tool.py clean --in-place --json` passes `fluency_score >= 90`, import to `📘 ...` tabs (`gdocs mutate import-md --update DOC_ID --tab TAB_ID --auto-fit-tables`), apply `Noto Sans Myanmar` 12.5pt `#202124`, update `🗺️ Briefing & Map`, `📖 Glossary & Concepts`, and `00_BOOKSHELF`.
-7. Present the **Inline Control Card** (`<agent-embed>`) and ready links in Burmese (or English if requested), then **before ending the turn**, silently translate & fluency-verify (`fluency_score >= 90`) the next 1-session chapters into `/tmp/...`, pack via `book_tool.py pack-buffer`, and upload `.buffer.zip` files to `01_READING/<Book>/_buffer/`.
+7. **Card-First Yield + Self-Uploading Buffer Refill:** Extract the next 1-session chapters (`book_tool.py extract ... --skip-opener-cover`), then in the **same turn**:
+   - Launch `invoke_subagent` (`1 self subagent per chapter`) passing `<BUFFER_DIR_ID>` so each subagent autonomously translates → runs `book_tool.py clean --in-place --json` until `fluency_score >= 90` → runs `book_tool.py pack-buffer` → uploads `.buffer.zip` via `gdrive mutate upload --parent <BUFFER_DIR_ID>`.
+   - Immediately write & embed the **Inline Control Card** (`<agent-embed>`) telling the user the opening chapters are live to read right now, and **STOP calling tools** so the card renders immediately without waiting for the background buffer. When subagents finish later, confirm in 1 line.
 
-### B. `"Next"` (Fast-Path Promotion + Auto-Improve + Buffer Refill)
-1. List `01_READING/`.
-   - 0 books → reply in Burmese asking the user to drop a file in chat or `00_INBOX/`.
-   - 1 book → auto-select.
-   - 2+ books and user didn't name one → call `ask_question` (in Burmese by default) so user taps which book.
-2. **Check `_buffer/` first (Fast-Path ~10–15s):**
-   - Download ready `ch_*.buffer.zip` files (skip downloading the source PDF/EPUB!).
-   - Run `book_tool.py unpack-buffer` on each zip.
-   - Create `📘 <tab_title>` tabs, import `md_file` (`gdocs mutate import-md --update DOC_ID --tab TAB_ID --auto-fit-tables`), apply `Noto Sans Myanmar` 12.5pt `#202124`.
-   - Append `new_glossary` to `📖 Glossary & Concepts`, update `🗺️ Briefing & Map` (status `✅ Ready` + clickable tab links + recaps) and `00_BOOKSHELF`.
-   - Trash promoted `.buffer.zip` files (`gdrive mutate trash <file_id>`).
-   - *(If `_buffer/` was empty, translate the next 1-session chapters directly with `fluency_score >= 90` and publish them.)*
-3. **Comment Auto-Improve Loop (no buffer patching needed):**
-   - Check open comments on the Doc (`gdocs readonly list-comments DOC_ID --json`).
-   - Fold any user style/terminology feedback into `📖 Glossary & Concepts` or `🗺️ Briefing & Map` register notes so all future chapters automatically adapt, and resolve handled comments (`gdrive mutate resolve-comment DOC_ID COMMENT_ID "Updated glossary/style for upcoming chapters."`).
-4. **Silent Background Refill:**
-   - Using the updated glossary and continuity recaps, extract the **next** 1 Reading Session of unread chapters (`--skip-opener-cover`), translate via isolated subagent(s), polish with `book_tool.py clean --in-place --json` until `fluency_score >= 90`, pack with `book_tool.py pack-buffer`, and upload to `_buffer/`. (Stop cleanly if the book is complete.)
-5. **Finish by rendering the Inline Control Card (`<agent-embed>`)** showing progress, buffer-ready status for *next* time, direct tab buttons, 1-tap Copy Prompt chips, and the reminder: `"💡 နောက်တစ်ခါ Next တောင်းရင် New Chat ဖွင့်ပြီး ရိုက်ပါ"` (or English equivalent when English mode is active).
+### B. `"Next"` (Zero-Wait Card-First Promotion + Self-Uploading Buffer Refill)
+1. **Book Selection & Atomic Promotion (1 tool call, ~10s):**
+   - List `01_READING/`: 0 books → reply in Burmese asking to drop a file; 1 book → auto-select; 2+ books without a name → call `ask_question` in Burmese.
+   - Run **one single atomic command**:
+     ```bash
+     python3 book_tool.py promote-buffer --doc-id <DOC_ID> --buffer-dir-id <BUFFER_DIR_ID> --json
+     ```
+     This atomically downloads ready `ch_*.buffer.zip` files, unpacks safely, creates `📘` tabs, imports Markdown + embedded images, applies `Noto Sans Myanmar` 12.5pt `#202124`, and trashes consumed buffer zips.
+   - *(Only if `empty_buffer == true`: translate the next 1-session chapters directly with `fluency_score >= 90` and publish them first.)*
+2. **Sync Doc Metadata, Check Comments & Prepare Refill Packets (~3s):**
+   - Check open comments (`gdocs readonly list-comments DOC_ID --json`), fold any style/terminology feedback into `📖 Glossary & Concepts` or `🗺️ Briefing & Map` register notes, and resolve handled comments (`gdrive mutate resolve-comment DOC_ID COMMENT_ID "Updated glossary/style for upcoming chapters."`).
+   - Append `new_glossary` to `📖 Glossary & Concepts`, update `🗺️ Briefing & Map` (`✅ Ready` + clickable `tab_url` links + `recap`), and update `00_BOOKSHELF`.
+   - Extract the **next** 1 Reading Session of unread chapters (`book_tool.py extract <source> --chapters <NEXT_SESSION> --out-dir /tmp/saroaksin_refill --glossary <glossary> --skip-opener-cover`). *(Skip if book is finished.)*
+3. **CARD-FIRST TURN-1 YIELD (~12–15s — NEVER Make the User Wait!):**
+   - **CRITICAL RULE:** **Never** wait for background buffer translation before showing the Control Card!
+   - In the **same turn**, launch `invoke_subagent` (`TypeName: "self"`) for the refill chapters, write `saroaksin_card.html` (`write_to_file`), embed `<agent-embed src="file:///..."></agent-embed>` in your Burmese message, tell the user **`"⚡ အသင့်ရှိနေတဲ့ Buffer ထဲက အခန်းသစ်တွေကို Google Doc ထဲ ထည့်ပေးပြီးပါပြီ! စောင့်စရာ လုံးဝမလိုဘဲ အောက်က ခလုတ်ကို နှိပ်ပြီး အခုချက်ချင်း ဝင်ဖတ်နိုင်ပါပြီ။"`** *(never say "please wait for translation to finish")*, and **STOP calling tools immediately** so Turn 1 returns the Control Card in ~12–15s while refill runs asynchronously!
+4. **Self-Uploading Autonomous Buffer Subagents:**
+   - Each refill `self` subagent receives its extracted packet path AND `<BUFFER_DIR_ID>` and completes the whole pipeline autonomously before reporting back:
+     1. Read `references/burmese-craft.md` (7-Dimension Smoothness Framework) and translate the packet.
+     2. Run `book_tool.py clean <md> --in-place --json` until `fluency_score >= 90` and zero warnings.
+     3. Run `book_tool.py pack-buffer` to produce `ch_NN.buffer.zip`.
+     4. Run `gdrive mutate upload ch_NN.buffer.zip --parent <BUFFER_DIR_ID>`.
+   - When the subagents later report back, reply with a concise 1-line confirmation (`"⚡ နောက်တစ်ကြိမ် Next အတွက် အခန်းသစ်တွေကိုလည်း _buffer/ ထဲ အသင့်သိမ်းပြီးပါပြီ။"`).
 
 ## 5. Inline Generative UI Control Card (NO Study View!)
 

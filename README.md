@@ -10,24 +10,24 @@ Read any DRM-free `.epub` or digital `.pdf` in natural, high-accuracy Burmese on
 
 ---
 
-## How It Works ("Instant Next" Hidden Buffer)
+## How It Works ("Zero-Wait Instant Next" Hidden Buffer, v2.1)
 
-Instead of translating an entire 300-page book upfront (which wastes tokens if you stop at Chapter 3) or making you wait 2 minutes every time you finish a chapter, **Sar Oak Sin** stays **one reading session ahead** inside a hidden Drive folder (`_buffer/`):
+Instead of translating an entire 300-page book upfront (which wastes tokens if you stop at Chapter 3) or making you wait minutes while the next buffer translates, **Sar Oak Sin v2.1** keeps **one reading session ahead** in a hidden Drive folder (`_buffer/`) and uses **atomic promotion + Card-First Yield**:
 
 ```mermaid
 flowchart LR
-  Drop["Drop EPUB or PDF (Chat or 00_INBOX/)"] --> Inspect["book_tool.py: Parse TOC, Filter Glossary & Extract Diagrams (0 LLM tokens)"]
-  Inspect --> Translate["Isolated Subagent(s): Burmese Craft Rules + Locked Register"]
-  Translate --> Clean["book_tool.py clean: NFC, Particles, Spacing, Register & Zawgyi QA (0 tokens)"]
+  Drop["Drop EPUB or PDF (Chat or 00_INBOX/)"] --> Inspect["book_tool.py: Parse TOC, Filter Glossary & Extract Diagrams (0 tokens)"]
+  Inspect --> Translate["Isolated Subagent(s): 7-Dimension Burmese + Self-Clean + Pack + Drive Upload"]
+  Translate --> Clean["book_tool.py clean: Fluency Score >= 90, NFC, Particles, Spacing QA"]
   Clean --> Publish["Tabbed Google Doc (🗺️ Briefing | 📖 Glossary | 📘 Chapters) + Noto Sans Myanmar"]
-  Clean -. "Silent 1-Session Buffer (_buffer/)" .-> Buffer["Hidden .buffer.zip in Drive"]
-  Buffer -. "Next (New Chat) -> ~10-15s Instant Tab Import" .-> Publish
+  Clean -. "Self-Uploading Buffer (_buffer/)" .-> Buffer["Hidden .buffer.zip in Drive"]
+  Buffer -. "Next (New Chat) -> promote-buffer (~10-15s) -> Instant Control Card FIRST!" .-> Publish
 ```
 
-### Why the Burmese Output Reads Like Native Prose (v2.0)
-Inspired originally by saturngod's [Sagar](https://github.com/saturngod/Sagar) and corpus-calibrated Burmese NLP validation, **Sar Oak Sin v2.0** goes much further by solving the deeper syntactic translationese patterns that still make typical AI Burmese sound stiff:
+### Why the Burmese Output Reads Like Native Prose (v2.0) & Delivers Zero-Wait UX (v2.1)
+Inspired originally by saturngod's [Sagar](https://github.com/saturngod/Sagar) and corpus-calibrated Burmese NLP validation, **Sar Oak Sin v2.0–v2.1** goes much further by solving the deeper syntactic translationese patterns that still make typical AI Burmese sound stiff, while delivering instant Control Cards on `Next`:
 
-| Translationese Pattern (Typical AI Burmese) | Sar Oak Sin v2.0 Transformation |
+| Translationese Pattern (Typical AI Burmese) | Sar Oak Sin Transformation |
 |---|---|
 | **Calqued `သူမ` (`thu-ma`)** repeated 15–25× for *she/her* | Uses gender-neutral **`သူ` / `သူ့`**, the person's name/role, or pro-drop |
 | **Inanimate `သူတို့`** referring to concepts, maps, or rules | Reserves `သူတို့` strictly for humans; uses **zero-anaphora (`Ø`)** or `အဲဒါတွေ` |
@@ -38,6 +38,7 @@ Inspired originally by saturngod's [Sagar](https://github.com/saturngod/Sagar) a
 | **Literary leaks inside headings** (`သည်` / `၏` / `များဆိုင်ရာ`) | Enforces clean modern spoken register across headings, epigraphs, and prose |
 
 Plus:
+- **Zero-Wait Card-First `Next` (`book_tool.py promote-buffer`):** One atomic ~10s command promotes all ready `.buffer.zip` files into tabbed Google Docs, updates `🗺️ Briefing & Map` & `📖 Glossary`, renders your **Inline Control Card FIRST at ~12–15s** so you read immediately—and only launches **self-uploading background buffer subagents** asynchronously behind it.
 - **Zero-Token Deterministic Fluency Scorecard (`book_tool.py clean`):** Computes a live `fluency_score` (0–100, requiring `>= 90` before publishing), enforces Unicode NFC, rejects Zawgyi (`V1`/`V11`), repairs split particles, fixes spacing around English loanwords (`systemကို` → `system ကို`), and prevents `ကျွန်တော်တို့` / `ဟာ` monotony.
 - **Burmese-Default Chat & UI (Switchable to English Anytime):** Responds in natural modern spoken Burmese by default—even after short commands like `Start` or `Next`—and switches smoothly to English whenever you ask (`"Speak in English"` / `"မြန်မာလို ပြောပါ"`).
 - **Google Docs Comment Auto-Improve Loop:** Highlight any awkward sentence in Google Docs on your phone and leave a comment. Sar Oak Sin folds your feedback into `📖 Glossary & Concepts` and upcoming buffers automatically.
@@ -57,8 +58,8 @@ Plus:
 
 | Command | What it does |
 |---|---|
-| **`Start`** *(with file or after dropping in `00_INBOX/`)* | Inspects book, creates `🗺️ Briefing & Map` + `📖 Glossary` + opening 2 chapters (`fluency_score >= 90`), pre-fills hidden buffer |
-| **`Next`** *(always in a New Chat!)* | Promotes ready hidden buffer to Google Doc tabs in ~10–15s, processes doc comments, refills next buffer |
+| **`Start`** *(with file or after dropping in `00_INBOX/`)* | Inspects book, creates `🗺️ Briefing & Map` + `📖 Glossary` + opening 2 chapters (`fluency_score >= 90`), shows Control Card immediately while background subagents fill `_buffer/` |
+| **`Next`** *(always in a New Chat!)* | Runs atomic `promote-buffer` (~10s), renders Control Card FIRST at ~12–15s so you start reading with zero wait, while self-uploading subagents refill `_buffer/` asynchronously |
 | **`Books`** | Shows active books, progress, and 1-tap links via an inline Control Card |
 | **`Skip`** / **`Summarize chapters 5 to 8`** | Adds short Burmese takeaways to `🗺️ Briefing & Map` so you can skip slow chapters |
 | **`Translate chapter 7`** | Jumps straight to any chapter |

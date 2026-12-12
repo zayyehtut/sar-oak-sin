@@ -1563,12 +1563,7 @@ def cmd_pack_buffer(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_unpack_buffer(args: argparse.Namespace) -> int:
-    zip_path = Path(args.zip_file)
-    if not zip_path.exists():
-        print(f"Buffer zip not found: {zip_path}", file=sys.stderr)
-        return 1
-    out_dir = Path(args.out_dir)
+def _unpack_zip_safe(zip_path: Path, out_dir: Path) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     out_root = out_dir.resolve()
 
@@ -1576,7 +1571,7 @@ def cmd_unpack_buffer(args: argparse.Namespace) -> int:
         for info in zf.infolist():
             name = info.filename
             # Zip-slip & symlink defense
-            if name.startswith(("/", "\\")) or ":" in Path(name).parts[0:1][0] if name else False:
+            if name and (name.startswith(("/", "\\")) or ":" in Path(name).parts[0]):
                 raise ValueError(f"Unsafe zip member path: {name}")
             parts = Path(name).parts
             if any(p in ("..", "") for p in parts):
@@ -1600,12 +1595,158 @@ def cmd_unpack_buffer(args: argparse.Namespace) -> int:
         raise ValueError("Buffer zip missing meta.json")
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     md_file = out_root / meta["md_filename"]
-    payload = {
+    return {
         **meta,
         "md_file": str(md_file),
         "assets": [str(out_root / a) for a in meta.get("assets", [])],
     }
+
+
+def cmd_unpack_buffer(args: argparse.Namespace) -> int:
+    zip_path = Path(args.zip_file)
+    if not zip_path.exists():
+        print(f"Buffer zip not found: {zip_path}", file=sys.stderr)
+        return 1
+    payload = _unpack_zip_safe(zip_path, Path(args.out_dir))
     print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _extract_tab_id(obj: Any) -> str:
+    if isinstance(obj, dict):
+        for key in ("tabId", "tab_id"):
+            val = obj.get(key)
+            if isinstance(val, str) and val:
+                return val
+        for val in obj.values():
+            found = _extract_tab_id(val)
+            if found:
+                return found
+    elif isinstance(obj, list):
+        for item in obj:
+            found = _extract_tab_id(item)
+            if found:
+                return found
+    return ""
+
+
+def cmd_promote_buffer(args: argparse.Namespace) -> int:
+    """
+    Atomically promote all ready .buffer.zip files from Drive _buffer/ into
+    Google Doc tabs in one call (download -> unpack -> create-tab -> import-md
+    with embedded assets -> format Noto Sans Myanmar -> trash consumed zip).
+    """
+    work_root = Path(args.work_dir)
+    work_root.mkdir(parents=True, exist_ok=True)
+
+    ls_raw = subprocess.check_output(
+        ["gdrive", "readonly", "ls", args.buffer_dir_id, "--json"],
+        text=True,
+    )
+    parsed = json.loads(ls_raw) if ls_raw.strip() else []
+    files = parsed if isinstance(parsed, list) else parsed.get("files", [])
+    zips = sorted(
+        (f for f in files if str(f.get("name", "")).endswith(".buffer.zip")),
+        key=lambda f: str(f.get("name", "")),
+    )
+
+    if not zips:
+        result = {"doc_id": args.doc_id, "empty_buffer": True, "promoted": []}
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            print("Buffer is empty; no ready .buffer.zip files found.")
+        return 0
+
+    promoted: list[dict[str, Any]] = []
+    for zf_entry in zips:
+        zip_id = str(zf_entry["id"])
+        zip_name = str(zf_entry["name"])
+        local_zip = work_root / zip_name
+        extract_dir = work_root / zip_name.replace(".buffer.zip", "")
+        if extract_dir.exists():
+            shutil.rmtree(extract_dir)
+
+        subprocess.run(
+            ["gdrive", "readonly", "download", zip_id, "-o", str(local_zip)],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        meta = _unpack_zip_safe(local_zip, extract_dir)
+        tab_title = str(meta["tab_title"])
+
+        tab_out = subprocess.check_output(
+            ["gdocs", "mutate", "create-tab", args.doc_id, "--title", tab_title, "--json"],
+            text=True,
+        )
+        tab_id = _extract_tab_id(json.loads(tab_out) if tab_out.strip() else {})
+        if not tab_id:
+            doc_info = json.loads(
+                subprocess.check_output(["gdocs", "readonly", "info", args.doc_id, "--json"], text=True)
+            )
+            for t in reversed(doc_info.get("tabs", [])):
+                props = t.get("tabProperties", {})
+                if props.get("title") == tab_title and props.get("tabId"):
+                    tab_id = str(props["tabId"])
+                    break
+        if not tab_id:
+            raise RuntimeError(f"Failed to determine created tabId for '{tab_title}'")
+
+        subprocess.run(
+            [
+                "gdocs", "mutate", "import-md", meta["md_filename"],
+                "--update", args.doc_id,
+                "--tab", tab_id,
+                "--auto-fit-tables",
+            ],
+            cwd=str(extract_dir),
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        subprocess.run(
+            [
+                "gdocs", "mutate", "format-named-styles", args.doc_id,
+                "--tab", tab_id,
+                "--style-type", "NORMAL_TEXT",
+                "--font-family", "Noto Sans Myanmar",
+                "--font-size", "12.5",
+                "--text-color", "#202124",
+            ],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        subprocess.run(
+            ["gdrive", "mutate", "trash", zip_id],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+        promoted.append({
+            "chapter": meta.get("chapter"),
+            "title": meta.get("title"),
+            "tab_title": tab_title,
+            "tab_id": tab_id,
+            "tab_url": f"https://docs.google.com/document/d/{args.doc_id}/edit?tab={tab_id}",
+            "word_count": meta.get("word_count"),
+            "reading_minutes": meta.get("reading_minutes"),
+            "recap": meta.get("recap", ""),
+            "new_glossary": meta.get("new_glossary", []),
+        })
+
+    result = {"doc_id": args.doc_id, "empty_buffer": False, "promoted": promoted}
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        for item in promoted:
+            print(f"Promoted {item['tab_title']} -> {item['tab_url']}")
     return 0
 
 
@@ -1802,6 +1943,17 @@ def cmd_test(_: argparse.Namespace) -> int:
         except ValueError:
             pass
 
+        # 6. promote-buffer CLI parser & tabId extraction test
+        p_args = _build_parser().parse_args([
+            "promote-buffer", "--doc-id", "DOC_123", "--buffer-dir-id", "BUF_456", "--json"
+        ])
+        assert p_args.cmd == "promote-buffer"
+        assert p_args.doc_id == "DOC_123"
+        assert p_args.buffer_dir_id == "BUF_456"
+        assert p_args.work_dir == "/tmp/saroaksin_promote"
+        assert p_args.json is True
+        assert _extract_tab_id({"tab": {"tabProperties": {"tabId": "t.abc123"}}}) == "t.abc123"
+
     print("ALL TESTS PASSED")
     return 0
 
@@ -1823,7 +1975,7 @@ def _make_png(w: int, h: int) -> bytes:
 # CLI entrypoint
 # ---------------------------------------------------------------------------
 
-def main() -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="EPUB/PDF extractor & Burmese QA tool")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -1862,8 +2014,18 @@ def main() -> int:
     p_unp.add_argument("--out-dir", required=True)
     p_unp.add_argument("--json", action="store_true")
 
-    sub.add_parser("test", help="Run built-in unit tests")
+    p_prom = sub.add_parser("promote-buffer", help="Atomically promote all .buffer.zip files from Drive _buffer/ into Google Doc tabs")
+    p_prom.add_argument("--doc-id", required=True)
+    p_prom.add_argument("--buffer-dir-id", required=True)
+    p_prom.add_argument("--work-dir", default="/tmp/saroaksin_promote")
+    p_prom.add_argument("--json", action="store_true")
 
+    sub.add_parser("test", help="Run built-in unit tests")
+    return parser
+
+
+def main() -> int:
+    parser = _build_parser()
     args = parser.parse_args()
     if args.cmd == "inspect":
         return cmd_inspect(args)
@@ -1875,6 +2037,8 @@ def main() -> int:
         return cmd_pack_buffer(args)
     if args.cmd == "unpack-buffer":
         return cmd_unpack_buffer(args)
+    if args.cmd == "promote-buffer":
+        return cmd_promote_buffer(args)
     if args.cmd == "test":
         return cmd_test(args)
     return 1
