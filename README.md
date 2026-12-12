@@ -24,12 +24,23 @@ flowchart LR
   Buffer -. "Next (New Chat) -> ~10-15s Instant Tab Import" .-> Publish
 ```
 
-### Why the Burmese Output Reads Naturally
-Built on top of insights from saturngod's [Sagar](https://github.com/saturngod/Sagar) and corpus-calibrated Burmese NLP validation:
-- **Locked Narration Register (`modern` vs `literary`):** Non-fiction, self-help, tech, and modern novels lock into clean modern Burmese (`တယ် / ပါတယ် / ရဲ့`) and avoid the robotic AI nominaliser `ခြင်း`. Dialogue always stays spoken.
-- **Smart Hybrid Terminology:** On first mention in non-fiction/tech, key ideas appear with original English in parentheses—e.g. `စိတ်ပိုင်းဆိုင်ရာ ပုံစံ (Mental Model)`—so concepts stay crystal clear.
-- **Zero-Token Deterministic QA (`scripts/book_tool.py`):** Normalizes Unicode NFC, rejects Zawgyi (`V1` / `V11`), repairs detached Burmese particles (`နားလည် ပါ တယ်` → `နားလည်ပါတယ်`), fixes spaces around English loanwords (`systemကို` → `system ကို`), and flags mixed register leaks before anything reaches Google Docs.
-- **Google Docs Comment Auto-Improve Loop:** Highlight any awkward sentence in Google Docs on your phone and leave a quick comment (`"too formal"`, `"use မော်ဒယ်"`). When building the next buffer, Sar Oak Sin reads your open comments, updates the Glossary/style, and resolves them automatically.
+### Why the Burmese Output Reads Like Native Prose (v2.0)
+Inspired originally by saturngod's [Sagar](https://github.com/saturngod/Sagar) and corpus-calibrated Burmese NLP validation, **Sar Oak Sin v2.0** goes much further by solving the deeper syntactic translationese patterns that still make typical AI Burmese sound stiff:
+
+| Translationese Pattern (Typical AI Burmese) | Sar Oak Sin v2.0 Transformation |
+|---|---|
+| **Calqued `သူမ` (`thu-ma`)** repeated 15–25× for *she/her* | Uses gender-neutral **`သူ` / `သူ့`**, the person's name/role, or pro-drop |
+| **Inanimate `သူတို့`** referring to concepts, maps, or rules | Reserves `သူတို့` strictly for humans; uses **zero-anaphora (`Ø`)** or `အဲဒါတွေ` |
+| **Textbook `သင် / သင့်ရဲ့`** for generic advice *you/your* | Uses reflexive **`ကိုယ် / ကိုယ့်`**, pro-drop `Ø`, or inclusive `ကျွန်တော်တို့` |
+| **`Verb + မှု` nominalisation flood** (3–4+ per 100 words) | Unpacks abstract nouns (`-tion/-ment/-ity`) into living verb clauses (`...တာ`, `...လို့`, `...တဲ့အတွက်`) |
+| **Topic marker monotony (`X ဟာ ... ဖြစ်ပါတယ်`)** | Rotates by role (`ဆိုတာ`, `ကတော့`, `က`, `Ø`) and trims copula padding into crisp `...တာပါ` |
+| **Left-branching 20-word `...တဲ့ [Noun]` pileups** | States the head judgment first, then unrolls clauses forward (`ဘာလို့လဲဆိုတော့ ...`) |
+| **Literary leaks inside headings** (`သည်` / `၏` / `များဆိုင်ရာ`) | Enforces clean modern spoken register across headings, epigraphs, and prose |
+
+Plus:
+- **Zero-Token Deterministic Fluency Scorecard (`book_tool.py clean`):** Computes a live `fluency_score` (0–100, requiring `>= 90` before publishing), enforces Unicode NFC, rejects Zawgyi (`V1`/`V11`), repairs split particles, fixes spacing around English loanwords (`systemကို` → `system ကို`), and prevents `ကျွန်တော်တို့` / `ဟာ` monotony.
+- **Burmese-Default Chat & UI (Switchable to English Anytime):** Responds in natural modern spoken Burmese by default—even after short commands like `Start` or `Next`—and switches smoothly to English whenever you ask (`"Speak in English"` / `"မြန်မာလို ပြောပါ"`).
+- **Google Docs Comment Auto-Improve Loop:** Highlight any awkward sentence in Google Docs on your phone and leave a comment. Sar Oak Sin folds your feedback into `📖 Glossary & Concepts` and upcoming buffers automatically.
 
 ---
 
@@ -46,12 +57,14 @@ Built on top of insights from saturngod's [Sagar](https://github.com/saturngod/S
 
 | Command | What it does |
 |---|---|
-| **`Start`** *(with file or after dropping in `00_INBOX/`)* | Inspects book, creates `🗺️ Briefing & Map` + `📖 Glossary` + opening 2 chapters, pre-fills hidden buffer |
+| **`Start`** *(with file or after dropping in `00_INBOX/`)* | Inspects book, creates `🗺️ Briefing & Map` + `📖 Glossary` + opening 2 chapters (`fluency_score >= 90`), pre-fills hidden buffer |
 | **`Next`** *(always in a New Chat!)* | Promotes ready hidden buffer to Google Doc tabs in ~10–15s, processes doc comments, refills next buffer |
 | **`Books`** | Shows active books, progress, and 1-tap links via an inline Control Card |
 | **`Skip`** / **`Summarize chapters 5 to 8`** | Adds short Burmese takeaways to `🗺️ Briefing & Map` so you can skip slow chapters |
 | **`Translate chapter 7`** | Jumps straight to any chapter |
+| **`Polish chapter N`** | Runs 7-Dimension Burmese smoothness upgrade + `fluency_score >= 90` check on an existing tab |
 | **`Fix term: X -> Y`** | Locks a name or concept spelling across `📖 Glossary` and future chapters |
+| **`Speak in English`** / **`မြန်မာလို ပြောပါ`** | Switches assistant & Control Card UI language between Burmese (default) and English |
 | **`Archive <book>`** | Moves finished/paused books to `02_FINISHED_OR_PAUSED/` without losing progress |
 
 ---
@@ -63,11 +76,11 @@ sar-oak-sin/
 ├── README.md
 ├── LICENSE
 └── .agents/skills/sar-oak-sin/
-    ├── SKILL.md                   # Portable workflow & Instant-Next buffer protocol
+    ├── SKILL.md                   # Portable workflow, language mode & Instant-Next buffer protocol
     ├── references/
-    │   └── burmese-craft.md       # Register, pronoun/honorific & spacing rules
+    │   └── burmese-craft.md       # 7-Dimension smoothness framework, orthography, register & MLF rules
     └── scripts/
-        └── book_tool.py           # Pure-stdlib EPUB parser, PyMuPDF PDF extractor, buffer packer & Burmese QA
+        └── book_tool.py           # Pure-stdlib EPUB parser, PyMuPDF PDF extractor, buffer packer & Burmese fluency scorer
 ```
 
 Run the built-in unit tests locally:
@@ -85,7 +98,8 @@ Antigravity နဲ့ Coding မသိတဲ့သူတောင် ဒီ ၃ 
 1. Antigravity → **Customizations → Plugins** ထဲမှာ **Google Drive** နဲ့ **Google Docs** ကို ချိတ်လိုက်ပါ။
 2. Antigravity ထဲမှာ Project အသစ်တစ်ခု (`Sar Oak Sin` လို့ နာမည်ပေး) ဖွင့်ပြီး ဒီ GitHub repo ကို Attach လုပ်လိုက်ပါ။
 
-### ၂။ နေ့စဉ် စာဖတ်နည်း (၃ ချက်တည်း)
+### ၂။ နေ့စဉ် စာဖတ်နည်း (မြန်မာဘာသာ Default + English ပြောင်းလို့ရ)
+- **Chat ထဲမှာ မြန်မာလို Default ပြောပေးပါတယ်-** `Start`၊ `Next` လို အင်္ဂလိပ်စာလုံးတိုလေး ရိုက်ရင်တောင် စာအုပ်စင်က နားလည်ရလွယ်တဲ့ မြန်မာစကားပြောနဲ့ ပြန်ဖြေပေးမှာပါ။ *(English လို ပြောစေချင်ရင် `"Speak in English"` လို့ ပြောလိုက်ရုံနဲ့ ချက်ချင်း ပြောင်းပေးပါတယ်။)*
 1. **စာအုပ်အသစ် စဖတ်ဖို့ — `Start`**
    - New Chat ဖွင့်ပြီး ဖတ်ချင်တဲ့ `.epub` သို့မဟုတ် `.pdf` ကို chat ထဲ ဆွဲထည့် (ဖိုင် 50MB ကျော်ရင် Google Drive `Sar Oak Sin → 00_INBOX` ထဲ ထည့်) ပြီး **`Start`** လို့ ရိုက်လိုက်ပါ။
    - ခဏနေရင် Chat ထဲမှာ Card လေး ပေါ်လာပါမယ် — **`စာအုပ်ဖွင့်ဖတ်မယ်`** ခလုတ်ကို နှိပ်ပြီး ဖုန်း Google Docs မှာ ဖတ်ရုံပါပဲ။

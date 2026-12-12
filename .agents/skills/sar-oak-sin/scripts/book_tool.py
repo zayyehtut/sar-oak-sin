@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 book_tool.py — Zero-bloat EPUB/PDF extractor, active-glossary packet builder,
-and deterministic Burmese QA cleaner for Burmese Reading OS.
+and deterministic Burmese QA & fluency scorer for Sar Oak Sin (စာအုပ်စင်).
 
 EPUB parsing and Burmese linguistic cleaning use Python stdlib only.
 Digital PDF parsing uses PyMuPDF (pymupdf/fitz) with pdftotext fallback.
@@ -10,6 +10,7 @@ Digital PDF parsing uses PyMuPDF (pymupdf/fitz) with pdftotext fallback.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import hashlib
 import html
 import io
@@ -61,6 +62,16 @@ ZAWGYI_ZERO_RE = re.compile(r"[\u1040-\u1049\u101D]{2,}")
 
 MY_LETTER_CHAR_RE = re.compile(f"[{MY_LETTER}]")
 MY_DEPENDENT_CHAR_RE = re.compile(f"[{MY_DEPENDENT}]")
+
+# v2.0 Anti-Translationese & Fluency patterns
+THUMA_RE = re.compile(r"(?<![\u1000-\u103F])သူမ(?![\u102B-\u103E]|တူ)")
+THIN_RE = re.compile(
+    r"(?<![\u1000-\u103F])သင်(?:ဟာ|က|တို့|လည်း)?(?=[\s။၊]|$)"
+    r"|(?<![\u1000-\u103F])သင့်(?:ရဲ့|ကို|ဆီ|အတွက်|မှာ|အနေနဲ့)"
+)
+HMU_WORD_RE = re.compile(r"[^\s။၊“”\"()]+မှု[^\s။၊“”\"()]*")
+HAA_TOPIC_RE = re.compile(r"ဟာ(?=\s)")
+COPULA_BLOAT_RE = re.compile(r"(?:တာပဲ|မှာ|တာ)\s*ဖြစ်ပါတယ်")
 
 # Split-particle candidates (longest first so "ပါတယ်" precedes "ပါ" / "တယ်")
 SPLIT_PARTICLES = [
@@ -1220,37 +1231,216 @@ def clean_burmese_markdown(
                     "detail": f"Letter ဝ (U+101D) used inside digit sequence '{zm.group(0)}'",
                 })
 
-    # Register consistency audit (outside quoted dialogue and code fences)
+    # Register consistency & v2.0 anti-translationese fluency audit
     in_fence = False
+    prose_words = 0
+    heading_leak_count = 0
+    literary_leak_count = 0
+    nominaliser_count = 0
+    spoken_leak_count = 0
+    thuma_count = 0
+    thuma_lines: list[int] = []
+    thin_count = 0
+    thin_lines: list[int] = []
+    hmu_words: list[str] = []
+    haa_count = 0
+    cop_bloat_hits = 0
+    cop_bloat_lines: list[int] = []
+    copula_ending_count = 0
+
+    paragraphs: list[tuple[int, str]] = []
+    cur_para_lines: list[str] = []
+    cur_para_start = 0
+
+    def _flush_para() -> None:
+        nonlocal cur_para_lines, cur_para_start
+        if cur_para_lines:
+            paragraphs.append((cur_para_start, " ".join(cur_para_lines)))
+            cur_para_lines = []
+            cur_para_start = 0
+
     for idx, ln in enumerate(cleaned.splitlines(), start=1):
         s = ln.strip()
         if s.startswith("```"):
+            _flush_para()
             in_fence = not in_fence
             continue
-        if in_fence or not s or s.startswith("#") or s.startswith("|") or s.startswith("<!--"):
+        if in_fence or not s or s.startswith(("![", "|", "<!--")) or re.fullmatch(r"[-*_]{3,}", s):
+            _flush_para()
             continue
-        # Remove quoted dialogue spans so dialogue is exempt from narration register check
+
+        if s.startswith("#"):
+            _flush_para()
+            if register == "modern":
+                heading_body = re.sub(r"^#+\s*", "", s)
+                h_no_quotes = re.sub(r"“[^”]*”|\"[^\"]*\"", "", heading_body)
+                if (
+                    re.search(r"သည်(?:[။၊\s()]|$)", h_no_quotes)
+                    or re.search(r"၏(?:[။၊\s()]|$)", h_no_quotes)
+                    or "များဆိုင်ရာ" in h_no_quotes
+                ):
+                    heading_leak_count += 1
+                    warnings.append({
+                        "rule": "REG.heading_literary_leak",
+                        "line": idx,
+                        "detail": "Literary marker ('သည်'/'၏'/'များဆိုင်ရာ') found in modern heading",
+                    })
+                if "ခြင်း" in h_no_quotes:
+                    nominaliser_count += 1
+                    warnings.append({
+                        "rule": "REG.nominaliser",
+                        "line": idx,
+                        "detail": "Literary AI nominaliser 'ခြင်း' found in heading (prefer 'တာ')",
+                    })
+                t_hits = THUMA_RE.findall(heading_body)
+                if t_hits:
+                    thuma_count += len(t_hits)
+                    thuma_lines.append(idx)
+            continue
+
+        if not cur_para_lines:
+            cur_para_start = idx
+        cur_para_lines.append(s)
+
+        prose_words += len(s.split())
+        # Remove quoted dialogue spans so dialogue quotes remain exempt from narration rules
         no_quotes = re.sub(r"“[^”]*”|\"[^\"]*\"", "", s)
+
         if register == "modern":
             if "ခြင်း" in no_quotes:
+                nominaliser_count += 1
                 warnings.append({
                     "rule": "REG.nominaliser",
                     "line": idx,
                     "detail": "Literary AI nominaliser 'ခြင်း' found in modern register narration (prefer 'တာ')",
                 })
             if re.search(r"သည်(?:[။\s]|$)", no_quotes) or re.search(r"၏(?:[။\s]|$)", no_quotes):
+                literary_leak_count += 1
                 warnings.append({
                     "rule": "REG.literary_leak",
                     "line": idx,
                     "detail": "Literary final 'သည်'/'၏' found outside quotes in modern narration",
                 })
+            t_hits = THUMA_RE.findall(s)
+            if t_hits:
+                thuma_count += len(t_hits)
+                thuma_lines.append(idx)
+            thin_hits = THIN_RE.findall(no_quotes)
+            if thin_hits:
+                thin_count += len(thin_hits)
+                thin_lines.append(idx)
+            hmu_words.extend(HMU_WORD_RE.findall(s))
+            haa_count += len(HAA_TOPIC_RE.findall(s))
+            c_hits = COPULA_BLOAT_RE.findall(no_quotes)
+            if c_hits:
+                cop_bloat_hits += len(c_hits)
+                cop_bloat_lines.append(idx)
+            copula_ending_count += len(re.findall(r"ဖြစ်(?:ပါ)?တယ်", no_quotes))
         elif register == "literary":
             if re.search(r"(?:ပါ)?တယ်(?:[။\s]|$)", no_quotes):
+                spoken_leak_count += 1
                 warnings.append({
                     "rule": "REG.spoken_leak",
                     "line": idx,
                     "detail": "Spoken 'တယ်' ending found outside quotes in literary narration",
                 })
+
+    _flush_para()
+
+    hmu_count = len(hmu_words)
+    hmu_per_100w = round((hmu_count / max(1, prose_words)) * 100, 2)
+    haa_per_100w = round((haa_count / max(1, prose_words)) * 100, 2)
+    copula_per_100w = round((copula_ending_count / max(1, prose_words)) * 100, 2)
+
+    para_haa_lines: list[int] = []
+    sat_paras: list[tuple[int, int, int]] = []
+    if register == "modern":
+        for p_line, p_text in paragraphs:
+            if len(HAA_TOPIC_RE.findall(p_text)) >= 3:
+                para_haa_lines.append(p_line)
+            we_cnt = len(re.findall(r"ကျွန်တော်တို့", p_text))
+            thuto_cnt = len(re.findall(r"သူတို့", p_text))
+            if we_cnt >= 4 or thuto_cnt >= 3:
+                sat_paras.append((p_line, we_cnt, thuto_cnt))
+
+        if thuma_count > 0:
+            line_preview = ", ".join(str(x) for x in thuma_lines[:12])
+            warnings.append({
+                "rule": "REG.calqued_pronoun_thuma",
+                "line": thuma_lines[0],
+                "detail": f"Calqued pronoun 'သူမ' used {thuma_count}x (lines {line_preview}) — prefer 'သူ'/'သူ့', name/role, or pro-drop",
+            })
+        if thin_count > 0:
+            line_preview = ", ".join(str(x) for x in thin_lines[:12])
+            warnings.append({
+                "rule": "REG.stiff_pronoun_thin",
+                "line": thin_lines[0],
+                "detail": f"Stiff 'သင်/သင့်' used {thin_count}x outside quotes (lines {line_preview}) — prefer 'ကိုယ်'/'ကိုယ့်', pro-drop, or 'ကျွန်တော်တို့'",
+            })
+        if prose_words >= 150 and hmu_per_100w > 2.5:
+            top_hmu = ", ".join(f"{w} ({c})" for w, c in Counter(hmu_words).most_common(6))
+            warnings.append({
+                "rule": "STYLE.hmu_density",
+                "line": 0,
+                "detail": f"High 'မှု' nominalisation density: {hmu_count}x ({hmu_per_100w}/100w > 2.5); unpack into living verbs ({top_hmu})",
+            })
+        if (prose_words >= 150 and haa_per_100w > 2.2) or para_haa_lines:
+            para_note = f"; >=3 'ဟာ ' in paragraph line(s) {', '.join(str(x) for x in para_haa_lines[:8])}" if para_haa_lines else ""
+            warnings.append({
+                "rule": "STYLE.haa_monotony",
+                "line": para_haa_lines[0] if para_haa_lines else 0,
+                "detail": f"Topic marker 'ဟာ' overuse ({haa_count}x, {haa_per_100w}/100w{para_note}) — rotate with 'ဆိုတာ', 'ကတော့', 'က', or Ø",
+            })
+        if cop_bloat_hits > 0 or (prose_words >= 150 and copula_per_100w > 1.5):
+            cop_line = cop_bloat_lines[0] if cop_bloat_lines else 0
+            warnings.append({
+                "rule": "STYLE.copula_bloat",
+                "line": cop_line,
+                "detail": f"Heavy copula padding ({cop_bloat_hits} padded 'တာ/မှာ ဖြစ်ပါတယ်'; {copula_ending_count}x 'ဖြစ်(ပါ)တယ်', {copula_per_100w}/100w) — trim to '...တာပါ' / '...ပါတယ်'",
+            })
+        if sat_paras:
+            sat_desc = ", ".join(f"L{ln}(ကျွန်တော်တို့:{w},သူတို့:{t})" for ln, w, t in sat_paras[:6])
+            warnings.append({
+                "rule": "STYLE.pronoun_saturation",
+                "line": sat_paras[0][0],
+                "detail": f"Pronoun saturation in paragraph(s) {sat_desc} — apply pro-drop or demonstratives ('အဲဒါတွေ')",
+            })
+
+    # Compute deterministic Fluency Score (0-100)
+    score = 100.0
+    score -= len(hard_fails) * 20.0
+    if register == "modern":
+        score -= thuma_count * 3.0
+        score -= thin_count * 2.0
+        score -= (literary_leak_count + nominaliser_count + heading_leak_count) * 5.0
+        if prose_words >= 150 and hmu_per_100w > 2.2:
+            score -= min(15.0, (hmu_per_100w - 2.2) * 5.0)
+        if prose_words >= 150 and haa_per_100w > 2.0:
+            score -= min(15.0, (haa_per_100w - 2.0) * 5.0)
+        score -= len(para_haa_lines) * 3.0
+        score -= len(sat_paras) * 3.0
+        cop_density_pen = max(0.0, copula_per_100w - 1.5) * 4.0 if prose_words >= 150 else 0.0
+        score -= min(12.0, cop_bloat_hits * 2.0 + cop_density_pen)
+    elif register == "literary":
+        score -= spoken_leak_count * 5.0
+    fluency_score = max(0, min(100, round(score)))
+
+    fluency_metrics = {
+        "prose_words": prose_words,
+        "thuma_count": thuma_count,
+        "thin_count": thin_count,
+        "hmu_count": hmu_count,
+        "hmu_per_100w": hmu_per_100w,
+        "haa_count": haa_count,
+        "haa_per_100w": haa_per_100w,
+        "haa_monotony_paragraphs": len(para_haa_lines),
+        "copula_bloat_hits": cop_bloat_hits,
+        "copula_per_100w": copula_per_100w,
+        "pronoun_saturated_paragraphs": len(sat_paras),
+        "heading_literary_leaks": heading_leak_count,
+        "literary_leaks": literary_leak_count,
+        "nominaliser_leaks": nominaliser_count,
+    }
 
     # Glossary compliance check
     if glossary_entries:
@@ -1289,6 +1479,8 @@ def clean_burmese_markdown(
     return {
         "cleaned_text": cleaned,
         "status": "fail" if hard_fails else ("repaired" if fixes_summary else "ok"),
+        "fluency_score": fluency_score,
+        "fluency_metrics": fluency_metrics,
         "fixes": fixes_summary,
         "hard_fails": hard_fails,
         "warnings": warnings,
@@ -1312,7 +1504,7 @@ def cmd_clean(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(summary, ensure_ascii=False, indent=2))
     else:
-        print(f"Status: {summary['status']} | Fixes: {summary['fixes']}")
+        print(f"Status: {summary['status']} | Fluency: {summary['fluency_score']}/100 | Fixes: {summary['fixes']}")
         for f in summary["hard_fails"]:
             print(f"  [FAIL] line {f['line']} {f['rule']}: {f['detail']}")
         for w in summary["warnings"]:
@@ -1539,6 +1731,42 @@ def cmd_test(_: argparse.Namespace) -> int:
         warn_rules = {w["rule"] for w in lit_leak["warnings"]}
         assert "REG.nominaliser" in warn_rules
         assert "REG.literary_leak" in warn_rules
+
+        # 4b. v2.0 Anti-Translationese & Fluency Scorecard tests
+        trans_heavy = (
+            "## မြေပုံသည် နယ်မြေအစစ် မဟုတ်\n"
+            "## မက်လုံးများဆိုင်ရာ ပြဿနာ\n\n"
+            "သူမက သူမရဲ့ ကျွမ်းကျင်မှု စက်ဝိုင်းထဲမှာ နေထိုင်မှု လုပ်နေတာ ဖြစ်ပါတယ်။ "
+            "ဒီနည်းလမ်းဟာ အသုံးဝင်ပြီး သင့်ရဲ့ ဆုံးဖြတ်ချက်ချမှုဟာ ကောင်းမွန်လာမှာ ဖြစ်ပါတယ်။ "
+            "ပြဿနာဟာ ကြီးမားနေပေမဲ့ သင်ဟာ ကြိုးစားမှု ဆက်လုပ်ရမှာပါ။\n\n"
+            "ကျွန်တော်တို့ တွေးကြည့်ရင် ကျွန်တော်တို့ သိတာထက် ကျွန်တော်တို့ မသိတာ များလို့ ကျွန်တော်တို့ သတိထားရပါမယ်။ "
+            "သူတို့က မြေပုံတွေ ဖြစ်ပြီး သူတို့က ကူညီပေးသလို သူတို့က လမ်းညွှန်ပေးပါတယ်။\n\n"
+            + ("စီမံခန့်ခွဲမှု တိုးတက်မှု ဖွံ့ဖြိုးမှု အကောင်အထည်ဖော်မှု နားလည်မှု စွမ်းဆောင်မှု လုပ်ဆောင်မှု ပူးပေါင်းမှု " * 15)
+        )
+        t_res = clean_burmese_markdown(trans_heavy, register="modern")
+        t_rules = {w["rule"] for w in t_res["warnings"]}
+        assert "REG.heading_literary_leak" in t_rules
+        assert "REG.calqued_pronoun_thuma" in t_rules
+        assert "REG.stiff_pronoun_thin" in t_rules
+        assert "STYLE.hmu_density" in t_rules
+        assert "STYLE.haa_monotony" in t_rules
+        assert "STYLE.copula_bloat" in t_rules
+        assert "STYLE.pronoun_saturation" in t_rules
+        assert t_res["fluency_score"] < 70
+
+        clean_native = (
+            "## မြေပုံဆိုတာ နယ်မြေအစစ် မဟုတ်ပါ\n"
+            "## မက်လုံးပေးစနစ်ရဲ့ ပြဿနာ\n\n"
+            "သူများစကား နားမယောင်ဘဲ ဘယ်သူမှ မတုပနိုင်တဲ့ သူမတူတဲ့ စွမ်းရည်နဲ့ သူ ကြိုးစားခဲ့ပါတယ်။ "
+            "သင်ယူချင်စိတ် ရှိရင် သင့်တော်တဲ့ လမ်းကြောင်းကို ကိုယ်တိုင် ရှာတွေ့မှာပါ။ "
+            "“သင် ဘာလုပ်ချင်လဲ” လို့ မေးတဲ့အခါ မစ္စစ် ဘီက မြန်မြန်ဆန်ဆန် ဖြေလိုက်ပါတယ်။\n"
+        )
+        n_res = clean_burmese_markdown(clean_native, register="modern")
+        n_rules = {w["rule"] for w in n_res["warnings"]}
+        assert "REG.calqued_pronoun_thuma" not in n_rules  # သူများ / ဘယ်သူမှ / သူမတူ must NOT false-trigger!
+        assert "REG.stiff_pronoun_thin" not in n_rules     # သင်ယူ / သင့်တော် / quoted သင် must NOT false-trigger!
+        assert "REG.heading_literary_leak" not in n_rules
+        assert n_res["fluency_score"] >= 95
 
         # 5. Buffer pack & unpack round-trip + zip-slip guard
         buf_src = tmp / "buf_src"

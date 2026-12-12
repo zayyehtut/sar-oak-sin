@@ -9,6 +9,11 @@ file_names:
 
 Translate EPUB and digital PDF books into natural, high-accuracy Burmese **just in time** inside a single **pageless tabbed Google Doc** per book, backed by an **Instant-Next Hidden Buffer** in Google Drive so the reader gets new chapters in ~10–15 seconds without wasting quota on unread chapters.
 
+## 0. Conversation & UI Language Protocol (Burmese Default, English Switchable)
+
+- **Default = Natural Modern Burmese:** Always converse with the user in warm, natural modern spoken-style Burmese (`တယ်/ပါတယ်/ရဲ့/တာ`, zero `ခြင်း`, zero literary `သည်`/`၏`, spaces on both sides of English words, no space before `။`/`၊`) and keep all Inline Control Card labels in Burmese — **even when the user sends short English commands (`Start`, `Next`, `Books`, `Skip`, `Polish chapter 2`, `Archive`) or drops a file with no text.**
+- **Switch to English on Request:** If the user asks to speak in English (e.g., `"Speak in English"`, `"English mode"`, `"အင်္ဂလိပ်လို ပြောပါ"`, `"explain in English"`) or writes a full conversational question in English expecting an English answer, respond in clear English and render Control Card labels in English *(while keeping book chapter translations inside Google Docs in Burmese)*. Switch back immediately when asked (`"မြန်မာလို ပြောပါ"`, `"Burmese mode"`).
+
 ## 1. Zero-Hardcoded-ID Discovery (Portable for Any User)
 
 Never hardcode personal Google Drive IDs. Discover (or bootstrap) Drive folders live at runtime:
@@ -25,7 +30,7 @@ Never hardcode personal Google Drive IDs. Discover (or bootstrap) Drive folders 
 
 1. Check `/home/antigravity/.gemini/skills/sar-oak-sin/`, or in a project workspace `.agents/skills/sar-oak-sin/`.
 2. If absent on disk in a fresh VM, call `get_skill_resources(name="sar-oak-sin", filenames=["scripts/book_tool.py", "references/burmese-craft.md"])` and write them to `/tmp/saroaksin/skill/`.
-3. Read `references/burmese-craft.md` before translating or reviewing any Burmese text.
+3. Read `references/burmese-craft.md` (including the **7-Dimension Burmese Smoothness Framework**) before translating or reviewing any Burmese text.
 4. EPUB extraction, `.buffer.zip` packing/unpacking, and Burmese QA run on Python stdlib alone. For `.pdf` files, install `poppler-utils` and `pymupdf` if missing (`sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils && pip install -q pymupdf`).
 
 ## 3. Drive & Tabbed Google Doc Layout
@@ -60,43 +65,47 @@ Tabs inside `<Book Title> (MM)`:
 
 **Buffer Cap:** Keep **strictly 1 Reading Session ahead** (`2 chapters`, or `1 chapter` if >4,500 source words) in `01_READING/<Book>/_buffer/ch_NN.buffer.zip`. **Never** create Google Doc tabs for buffered chapters until the user asks for `Next`.
 
+**v2.0 Fluency Gate (`fluency_score >= 90`):**
+Every translated or polished chapter must follow the 7-Dimension Smoothness Framework in `references/burmese-craft.md` and pass `book_tool.py clean --in-place --json` with zero hard fails and **`fluency_score >= 90`** (removing `သူမ`, inanimate `သူတို့`, stiff `သင်`, unpacking `Verb+မှု` floods, rotating topic markers beyond `ဟာ`, and trimming `...ဖြစ်ပါတယ်` copula bloat) before importing to Google Docs or packing into `.buffer.zip`.
+
 ### A. Starting a Book (`"Start"` / `"Start <book>"` / `"Books"`)
 1. Check chat-uploaded files in `/home/antigravity/upload/` first, then `00_INBOX/` (and optional user `Books/` folder if named).
 2. Download or read `/home/antigravity/upload/<file>`, run `book_tool.py inspect <file>`.
 3. Create `01_READING/<Book Title>/` + `_buffer/` inside it. If uploaded in chat, save the original file into `01_READING/<Book Title>/` via `gdrive mutate upload` (or move from `00_INBOX/`).
 4. Create `<Book Title> (MM)` (`gdocs mutate create`), move into `<Book Title>/`, rename Tab 1 to `🗺️ Briefing & Map`, create `📖 Glossary & Concepts`.
 5. Lock register (`modern` default for non-fiction/business/tech/modern fiction; `literary` for formal history/classics; dialogue always spoken).
-6. Extract Opening Session (1–2 core chapters with `--skip-opener-cover`), translate in parallel via isolated subagents (`1 subagent per chapter`), clean with `book_tool.py clean --in-place`, import to `📘 ...` tabs (`gdocs mutate import-md --update DOC_ID --tab TAB_ID --auto-fit-tables`), apply `Noto Sans Myanmar` 12.5pt `#202124`, update `🗺️ Briefing & Map`, `📖 Glossary & Concepts`, and `00_BOOKSHELF`.
-7. Present the **Inline Control Card** (`<agent-embed>`) and ready links, then **before ending the turn**, silently translate the next 1-session chapters into `/tmp/...`, clean with `book_tool.py clean`, pack via `book_tool.py pack-buffer`, and upload `.buffer.zip` files to `01_READING/<Book>/_buffer/`.
+6. Extract Opening Session (1–2 core chapters with `--skip-opener-cover`), translate in parallel via isolated subagents (`1 subagent per chapter` following the 7-Dimension framework), polish until `book_tool.py clean --in-place --json` passes `fluency_score >= 90`, import to `📘 ...` tabs (`gdocs mutate import-md --update DOC_ID --tab TAB_ID --auto-fit-tables`), apply `Noto Sans Myanmar` 12.5pt `#202124`, update `🗺️ Briefing & Map`, `📖 Glossary & Concepts`, and `00_BOOKSHELF`.
+7. Present the **Inline Control Card** (`<agent-embed>`) and ready links in Burmese (or English if requested), then **before ending the turn**, silently translate & fluency-verify (`fluency_score >= 90`) the next 1-session chapters into `/tmp/...`, pack via `book_tool.py pack-buffer`, and upload `.buffer.zip` files to `01_READING/<Book>/_buffer/`.
 
 ### B. `"Next"` (Fast-Path Promotion + Auto-Improve + Buffer Refill)
 1. List `01_READING/`.
-   - 0 books → tell user to drop a file in chat or `00_INBOX/`.
+   - 0 books → reply in Burmese asking the user to drop a file in chat or `00_INBOX/`.
    - 1 book → auto-select.
-   - 2+ books and user didn't name one → call `ask_question` so user taps which book.
+   - 2+ books and user didn't name one → call `ask_question` (in Burmese by default) so user taps which book.
 2. **Check `_buffer/` first (Fast-Path ~10–15s):**
    - Download ready `ch_*.buffer.zip` files (skip downloading the source PDF/EPUB!).
    - Run `book_tool.py unpack-buffer` on each zip.
    - Create `📘 <tab_title>` tabs, import `md_file` (`gdocs mutate import-md --update DOC_ID --tab TAB_ID --auto-fit-tables`), apply `Noto Sans Myanmar` 12.5pt `#202124`.
    - Append `new_glossary` to `📖 Glossary & Concepts`, update `🗺️ Briefing & Map` (status `✅ Ready` + clickable tab links + recaps) and `00_BOOKSHELF`.
    - Trash promoted `.buffer.zip` files (`gdrive mutate trash <file_id>`).
-   - *(If `_buffer/` was empty, translate the next 1-session chapters directly and publish them.)*
+   - *(If `_buffer/` was empty, translate the next 1-session chapters directly with `fluency_score >= 90` and publish them.)*
 3. **Comment Auto-Improve Loop (no buffer patching needed):**
    - Check open comments on the Doc (`gdocs readonly list-comments DOC_ID --json`).
    - Fold any user style/terminology feedback into `📖 Glossary & Concepts` or `🗺️ Briefing & Map` register notes so all future chapters automatically adapt, and resolve handled comments (`gdrive mutate resolve-comment DOC_ID COMMENT_ID "Updated glossary/style for upcoming chapters."`).
 4. **Silent Background Refill:**
-   - Using the updated glossary and continuity recaps, extract the **next** 1 Reading Session of unread chapters (`--skip-opener-cover`), translate via isolated subagent(s), run `book_tool.py clean --in-place`, pack with `book_tool.py pack-buffer`, and upload to `_buffer/`. (Stop cleanly if the book is complete.)
-5. **Finish by rendering the Inline Control Card (`<agent-embed>`)** showing progress, buffer-ready status for *next* time, direct tab buttons, 1-tap Copy Prompt chips, and the reminder: `"💡 နောက်တစ်ခါ Next တောင်းရင် New Chat ဖွင့်ပြီး ရိုက်ပါ"`.
+   - Using the updated glossary and continuity recaps, extract the **next** 1 Reading Session of unread chapters (`--skip-opener-cover`), translate via isolated subagent(s), polish with `book_tool.py clean --in-place --json` until `fluency_score >= 90`, pack with `book_tool.py pack-buffer`, and upload to `_buffer/`. (Stop cleanly if the book is complete.)
+5. **Finish by rendering the Inline Control Card (`<agent-embed>`)** showing progress, buffer-ready status for *next* time, direct tab buttons, 1-tap Copy Prompt chips, and the reminder: `"💡 နောက်တစ်ခါ Next တောင်းရင် New Chat ဖွင့်ပြီး ရိုက်ပါ"` (or English equivalent when English mode is active).
 
 ## 5. Inline Generative UI Control Card (NO Study View!)
 
 Whenever starting a book, listing `Books`, or completing `Next`, write a compact self-contained HTML artifact (`<= 450px` tall, no `h-screen`/`100vh`, no nested scroll boxes) using `<script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>` and host semantic CSS variables (`--card`, `--card-border`, `--foreground`, `--muted-foreground`, `--primary`, `--primary-foreground`), and embed it via `<agent-embed src="file:///..."></agent-embed>`.
-Keep it strictly a **lightweight Control Card** (progress bar + buffer-ready indicator + direct Google Doc tab buttons + 1-tap Copy Prompt chips + New Chat reminder). Never duplicate chapter prose into HTML.
+Keep it strictly a **lightweight Control Card** in Burmese by default (switching UI labels to English if requested): progress bar + buffer-ready indicator + direct Google Doc tab buttons + 1-tap Copy Prompt chips + New Chat reminder. Never duplicate chapter prose into HTML.
 
 ## 6. Other Commands
 
 - **`"Skip"` / `"Summarize chapters A to B"`:** Write concise Burmese takeaways into `🗺️ Briefing & Map` (`📝 Summary`) without translating full chapters.
-- **`"Translate chapter N"`:** Jump straight to chapter N and publish its `📘` tab.
-- **`"Polish chapter N"`:** Read Tab N + source chapter, run source-aware polish, clean with `book_tool.py clean`, and re-import.
+- **`"Translate chapter N"`:** Jump straight to chapter N, pass `fluency_score >= 90`, and publish its `📘` tab.
+- **`"Polish chapter N"`:** Read Tab N + source chapter, run 7-Dimension source-aware polish, pass `book_tool.py clean` (`fluency_score >= 90`), and re-import.
 - **`"Fix term: X -> Y"`:** Update `📖 Glossary & Concepts` (and optionally `gdocs mutate sed` existing tabs).
+- **`"Speak in English"` / `"မြန်မာလို ပြောပါ"`:** Switch chat conversation & Control Card UI language between Burmese (default) and English.
 - **`"Archive <book>"`:** Move `<Book Title>/` from `01_READING/` to `02_FINISHED_OR_PAUSED/` and update `00_BOOKSHELF`.
