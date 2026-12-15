@@ -1,0 +1,127 @@
+import { notFound, redirect } from "next/navigation";
+import { ReaderClient } from "@/components/ReaderClient";
+import { getOwnerSession } from "@/lib/auth/server";
+import { getConfig } from "@/lib/config";
+import { InvalidStateError, NotFoundError } from "@/lib/errors";
+import { renderSafeMarkdown } from "@/lib/markdown";
+import { getBookService } from "@/lib/services/books";
+
+export const dynamic = "force-dynamic";
+
+type PageProps = { params: Promise<{ bookId: string; chapter: string }> };
+
+export default async function ReaderPage({ params }: PageProps) {
+  const { bookId, chapter } = await params;
+  const session = await getOwnerSession();
+  if (!session) {
+    redirect(
+      `/auth/sign-in?next=${encodeURIComponent(`/read/${bookId}/${chapter}`)}`
+    );
+  }
+
+  if (!/^\d+$/.test(chapter)) {
+    notFound();
+  }
+  const chapterIndex = Number.parseInt(chapter, 10);
+  if (!Number.isSafeInteger(chapterIndex) || chapterIndex < 1) {
+    notFound();
+  }
+
+  const cfg = getConfig();
+  const service = await getBookService({ cfg });
+
+  let data;
+  try {
+    data = await service.getReaderChapterData(
+      session.email,
+      bookId,
+      chapterIndex
+    );
+  } catch (error) {
+    if (error instanceof NotFoundError) {
+      notFound();
+    }
+    throw error;
+  }
+
+  const initialHtmlMy = data.chapter.translatedMd
+    ? await renderSafeMarkdown(data.chapter.translatedMd, data.book.id)
+    : null;
+
+  let initialHtmlEn: string | null = null;
+  if (!initialHtmlMy) {
+    try {
+      const orig = await service.getOriginalChapter(
+        session.email,
+        data.book.id,
+        data.chapter.chapterIndex
+      );
+      initialHtmlEn = await renderSafeMarkdown(orig.sourceMd, data.book.id);
+    } catch (error) {
+      if (!(error instanceof InvalidStateError)) {
+        throw error;
+      }
+    }
+  }
+
+  const nextUntranslated =
+    data.chapters.find(
+      (c) =>
+        c.chapterIndex > data.chapter.chapterIndex &&
+        !["ready", "read", "skipped"].includes(c.status)
+    )?.chapterIndex ??
+    data.chapters.find(
+      (c) =>
+        c.chapterIndex !== data.chapter.chapterIndex &&
+        !["ready", "read", "skipped"].includes(c.status)
+    )?.chapterIndex ??
+    null;
+
+  const isTranslated = ["ready", "read", "skipped"].includes(
+    data.chapter.status
+  );
+
+  const chapterPrompt = !isTranslated
+    ? `Start translating "${data.book.title}" (book_id: ${data.book.id}) from chapter ${data.chapter.chapterIndex} into Burmese using the ${cfg.mcpConnectorName} tool.`
+    : null;
+
+  const nextChapterPrompt = nextUntranslated
+    ? `Continue translating "${data.book.title}" (book_id: ${data.book.id}) from chapter ${nextUntranslated} into Burmese using the ${cfg.mcpConnectorName} tool.`
+    : null;
+
+  return (
+    <ReaderClient
+      book={{
+        id: data.book.id,
+        title: data.book.title,
+        titleMy: data.book.titleMy,
+        author: data.book.author,
+        format: data.book.format,
+        register: data.book.register,
+        hasRawSource: Boolean(data.book.sourceBlobKey),
+        totalChapters: data.book.totalChapters,
+      }}
+      chapter={{
+        chapterIndex: data.chapter.chapterIndex,
+        titleEn: data.chapter.titleEn,
+        titleMy: data.chapter.titleMy,
+        status: data.chapter.status,
+        wordCountMy: data.chapter.wordCountMy,
+        wordCountEn: data.chapter.wordCountEn,
+        readingMinutes: data.chapter.readingMinutes,
+        recapMy: data.chapter.recapMy,
+        takeaways: Array.isArray(data.chapter.takeawaysJson)
+          ? data.chapter.takeawaysJson
+          : [],
+        lastReadScrollPct: data.chapter.lastReadScrollPct,
+      }}
+      chapters={data.chapters}
+      glossary={data.glossary}
+      initialHtmlMy={initialHtmlMy}
+      initialHtmlEn={initialHtmlEn}
+      chapterPrompt={chapterPrompt}
+      nextChapterPrompt={nextChapterPrompt}
+      nextUntranslatedChapter={nextUntranslated}
+    />
+  );
+}

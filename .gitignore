@@ -1,3 +1,15 @@
+node_modules/
+.next/
+out/
+var/
+coverage/
+.env
+.env.local
+.env.*.local
+!.env.example
+.vercel
+.agents/teamwork/
 __pycache__/
 *.py[cod]
 .DS_Store
+tsconfig.tsbuildinfo

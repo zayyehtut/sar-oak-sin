@@ -1,0 +1,17 @@
+{
+  "name": "စာအုပ်စင် · Sar Oak Sin",
+  "short_name": "စာအုပ်စင်",
+  "description": "EPUB နဲ့ PDF စာအုပ်များကို မြန်မာဘာသာဖြင့် ဖတ်ရှုနိုင်သော ကိုယ်ပိုင်စာအုပ်စင်",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7F3EA",
+  "theme_color": "#265D49",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

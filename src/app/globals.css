@@ -1,0 +1,394 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Noto Sans Myanmar";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/noto-sans-myanmar-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02D7-02D9, U+02EE, U+1E00-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Noto Sans Myanmar";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/noto-sans-myanmar-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Noto Sans Myanmar";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/noto-sans-myanmar-myanmar.woff2") format("woff2");
+  unicode-range: U+1000-109F, U+A9E0-A9FF, U+AA60-AA7F, U+200C-200D, U+25CC;
+}
+
+:root,
+[data-theme="paper"] {
+  --paper-bg: #f7f3ea;
+  --paper-muted: #efe8da;
+  --card-bg: #fffdf8;
+  --ink: #1f1a14;
+  --muted: #6b5e4f;
+  --shelf-border: #e4dac9;
+  --accent: #265d49;
+  --accent-soft: #e3efe9;
+  --accent-strong: #1b4435;
+  --accent-contrast: #fffdf8;
+  --gold: #b88b3a;
+  --lacquer: #9e3f2b;
+  --shelf-wood-top: #d6ad7a;
+  --shelf-wood-face: #a4703e;
+  --shelf-wood-edge: #774d26;
+  --shelf-shadow: rgba(45, 26, 8, 0.2);
+  --prose-quote-bg: #f3ede1;
+  --code-bg: #efe8da;
+  --pre-bg: #1e1b17;
+  --pre-ink: #f3ede2;
+  color-scheme: light;
+}
+
+[data-theme="sepia"] {
+  --paper-bg: #f1e6d2;
+  --paper-muted: #e6d7bd;
+  --card-bg: #f9f0e1;
+  --ink: #2e2216;
+  --muted: #6f5b45;
+  --shelf-border: #d7c3a1;
+  --accent: #8f4a28;
+  --accent-soft: #f0dfd1;
+  --accent-strong: #6c351a;
+  --accent-contrast: #fdf8ef;
+  --gold: #a67629;
+  --lacquer: #943924;
+  --shelf-wood-top: #c89c68;
+  --shelf-wood-face: #946131;
+  --shelf-wood-edge: #6a421e;
+  --shelf-shadow: rgba(54, 30, 8, 0.22);
+  --prose-quote-bg: #eadcc4;
+  --code-bg: #e5d5b9;
+  --pre-bg: #261d15;
+  --pre-ink: #f5ebdc;
+  color-scheme: light;
+}
+
+[data-theme="night"] {
+  --paper-bg: #141210;
+  --paper-muted: #211d19;
+  --card-bg: #1b1815;
+  --ink: #ede6da;
+  --muted: #a69b8d;
+  --shelf-border: #312b24;
+  --accent: #5cb392;
+  --accent-soft: #1b3027;
+  --accent-strong: #8ed7ba;
+  --accent-contrast: #0e1612;
+  --gold: #d2a454;
+  --lacquer: #d97661;
+  --shelf-wood-top: #523b25;
+  --shelf-wood-face: #382718;
+  --shelf-wood-edge: #24190f;
+  --shelf-shadow: rgba(0, 0, 0, 0.52);
+  --prose-quote-bg: #221e1a;
+  --code-bg: #28231e;
+  --pre-bg: #0f0d0b;
+  --pre-ink: #eae3d7;
+  color-scheme: dark;
+}
+
+@layer base {
+  html {
+    background-color: var(--paper-bg);
+    color: var(--ink);
+    font-family: "Noto Sans Myanmar", "Pyidaungsu", "Myanmar Text", system-ui,
+      -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: var(--paper-bg);
+    color: var(--ink);
+    min-height: 100dvh;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  button,
+  a,
+  [role="button"] {
+    cursor: pointer;
+  }
+}
+
+/* Subtle paper grain & warm ambient light */
+.editorial-canvas {
+  background-image: radial-gradient(
+      ellipse 85% 40% at 50% 0%,
+      color-mix(in srgb, var(--accent) 5%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      circle at 15% 20%,
+      color-mix(in srgb, var(--gold) 5%, transparent),
+      transparent 45%
+    );
+}
+
+/* Tactile standing book spine & cover */
+.book-cover-frame {
+  position: relative;
+  aspect-ratio: 3 / 4.3;
+  border-radius: 0.35rem 0.65rem 0.65rem 0.35rem;
+  overflow: hidden;
+  transform-origin: bottom center;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: -3px 6px 14px rgba(32, 20, 8, 0.14),
+    3px 12px 24px -8px var(--shelf-shadow);
+}
+
+.group:hover .book-cover-frame,
+.book-cover-frame:hover {
+  transform: translateY(-6px) rotate(-0.6deg);
+  box-shadow: -5px 14px 24px rgba(32, 20, 8, 0.2),
+    4px 20px 30px -10px var(--shelf-shadow);
+}
+
+.book-cover-spine-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.26) 0%,
+    rgba(0, 0, 0, 0.2) 3.5%,
+    rgba(255, 255, 255, 0.12) 6.5%,
+    rgba(0, 0, 0, 0.05) 11%,
+    transparent 16%,
+    transparent 96%,
+    rgba(255, 255, 255, 0.22) 100%
+  );
+}
+
+/* Linen cloth grain overlay for generated covers */
+.cloth-texture {
+  background-image: repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.03) 0px,
+      rgba(255, 255, 255, 0.03) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(0, 0, 0, 0.04) 0px,
+      rgba(0, 0, 0, 0.04) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+}
+
+/* Wooden shelf ledge beneath each bookshelf row */
+.wood-shelf-ledge {
+  position: relative;
+  height: 14px;
+  border-radius: 3px 3px 6px 6px;
+  background: linear-gradient(
+    180deg,
+    var(--shelf-wood-top) 0%,
+    var(--shelf-wood-face) 42%,
+    var(--shelf-wood-edge) 100%
+  );
+  box-shadow: 0 12px 20px -6px var(--shelf-shadow),
+    inset 0 1px 0 rgba(255, 245, 225, 0.35);
+}
+
+.wood-shelf-ledge::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: -5px;
+  height: 6px;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    color-mix(in srgb, var(--shelf-wood-edge) 24%, transparent)
+  );
+  pointer-events: none;
+}
+
+/* Cloth Cover Palettes */
+.cover-palette-jade {
+  background: linear-gradient(155deg, #2b6450 0%, #1b4335 100%);
+  color: #f6efe1;
+}
+.cover-palette-lacquer {
+  background: linear-gradient(155deg, #8b3526 0%, #5e2016 100%);
+  color: #faf0e4;
+}
+.cover-palette-indigo {
+  background: linear-gradient(155deg, #2d4063 0%, #1b2842 100%);
+  color: #eef3fa;
+}
+.cover-palette-ochre {
+  background: linear-gradient(155deg, #986b28 0%, #6d4916 100%);
+  color: #fbf5e8;
+}
+.cover-palette-plum {
+  background: linear-gradient(155deg, #5d3654 0%, #3d2138 100%);
+  color: #f9eef6;
+}
+.cover-palette-teak {
+  background: linear-gradient(155deg, #6b4c32 0%, #48311e 100%);
+  color: #f7efe3;
+}
+
+/* Burmese Editorial Reader Prose */
+.reader-prose {
+  font-family: "Noto Sans Myanmar", "Pyidaungsu", "Myanmar Text", system-ui,
+    -apple-system, sans-serif;
+  font-size: var(--reader-font-size, 19px);
+  line-height: var(--reader-line-height, 2);
+  color: var(--ink);
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+.reader-prose > *:first-child {
+  margin-top: 0;
+}
+
+.reader-prose h1,
+.reader-prose h2,
+.reader-prose h3,
+.reader-prose h4 {
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0;
+  color: var(--ink);
+  margin-top: 1.8em;
+  margin-bottom: 0.7em;
+}
+
+.reader-prose h1 {
+  font-size: 1.48em;
+}
+.reader-prose h2 {
+  font-size: 1.28em;
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid var(--shelf-border);
+}
+.reader-prose h3 {
+  font-size: 1.12em;
+}
+
+.reader-prose p {
+  margin-top: 0;
+  margin-bottom: 1.32em;
+}
+
+.reader-prose ul,
+.reader-prose ol {
+  margin-top: 0.4em;
+  margin-bottom: 1.35em;
+  padding-left: 1.5em;
+}
+
+.reader-prose ul {
+  list-style-type: disc;
+}
+
+.reader-prose ol {
+  list-style-type: decimal;
+}
+
+.reader-prose li {
+  margin-bottom: 0.55em;
+}
+
+.reader-prose blockquote {
+  margin: 1.45em 0;
+  padding: 0.85em 1.2em;
+  border-left: 3.5px solid var(--accent);
+  background-color: var(--prose-quote-bg);
+  border-radius: 0 0.75rem 0.75rem 0;
+  color: color-mix(in srgb, var(--ink) 88%, var(--muted));
+}
+
+.reader-prose blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+.reader-prose code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.86em;
+  padding: 0.14em 0.4em;
+  border-radius: 0.35rem;
+  background-color: var(--code-bg);
+}
+
+.reader-prose pre {
+  margin: 1.5em 0;
+  padding: 1rem 1.15rem;
+  border-radius: 0.85rem;
+  background-color: var(--pre-bg);
+  color: var(--pre-ink);
+  overflow-x: auto;
+  line-height: 1.65;
+  font-size: 0.85em;
+}
+
+.reader-prose pre code {
+  background-color: transparent;
+  padding: 0;
+  font-size: inherit;
+}
+
+.reader-prose a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+
+.reader-prose img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1.75em auto;
+  border-radius: 0.85rem;
+  border: 1px solid var(--shelf-border);
+  background-color: var(--card-bg);
+  cursor: zoom-in;
+}
+
+.reader-prose hr {
+  border: 0;
+  border-top: 1px solid var(--shelf-border);
+  margin: 2.2em auto;
+  width: 38%;
+}
+
+.reader-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.5em 0;
+  font-size: 0.92em;
+}
+
+.reader-prose th,
+.reader-prose td {
+  border: 1px solid var(--shelf-border);
+  padding: 0.6em 0.75em;
+  text-align: left;
+}
+
+.reader-prose th {
+  background-color: var(--paper-muted);
+  font-weight: 600;
+}
