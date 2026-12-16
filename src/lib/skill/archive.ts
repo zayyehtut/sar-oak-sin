@@ -6,7 +6,7 @@ import { getConfig, type AppConfig } from "@/lib/config";
 export async function buildSkillZipBuffer(
   cfg: AppConfig = getConfig()
 ): Promise<Buffer> {
-  const skillRoot = path.resolve(/*turbopackIgnore: true*/ process.cwd(), "skill-v2");
+  const skillRoot = path.resolve(/*turbopackIgnore: true*/ process.cwd(), "skill");
   const [skillMdRaw, burmeseCraftMd] = await Promise.all([
     fs.readFile(path.join(skillRoot, "SKILL.md"), "utf8"),
     fs.readFile(path.join(skillRoot, "references", "burmese-craft.md"), "utf8"),

@@ -11,6 +11,7 @@ const eslintConfig = [
       "var/**",
       ".agents/**",
       "drizzle/**",
+      "legacy/**",
       "public/sw.js",
     ],
   },

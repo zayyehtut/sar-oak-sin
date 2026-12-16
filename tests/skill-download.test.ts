@@ -27,7 +27,7 @@ describe("Gemini Skill ZIP archive & production env fallbacks", () => {
 
     const refContent = await refEntry!.async("nodebuffer");
     const diskRef = await fs.readFile(
-      path.resolve(process.cwd(), "skill-v2/references/burmese-craft.md")
+      path.resolve(process.cwd(), "skill/references/burmese-craft.md")
     );
     expect(refContent.equals(diskRef)).toBe(true);
   });

@@ -3,7 +3,6 @@ name: CI
 on:
   push:
     branches:
-      - v3-nextjs
       - main
   pull_request:
 
@@ -41,4 +40,4 @@ jobs:
         run: pnpm build
 
       - name: Verify burmese-craft.md skill sync
-        run: cmp -s skill-v2/references/burmese-craft.md .agents/skills/sar-oak-sin/references/burmese-craft.md
+        run: cmp -s skill/references/burmese-craft.md legacy/antigravity-gdocs/references/burmese-craft.md

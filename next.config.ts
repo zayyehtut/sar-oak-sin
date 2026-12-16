@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   serverExternalPackages: ["sharp", "unpdf", "@electric-sql/pglite"],
   outputFileTracingIncludes: {
-    "/api/skill/download": ["./skill-v2/**/*"],
+    "/api/skill/download": ["./skill/**/*"],
   },
   images: {
     unoptimized: true,

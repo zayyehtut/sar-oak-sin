@@ -1,111 +1,161 @@
 # Sar Oak Sin (စာအုပ်စင်)
 
-**Just-in-time English → Burmese book reading in Google Docs, powered by Antigravity.**
+Personal English-to-Burmese EPUB and Digital PDF bookshelf, mobile-first web reader, and Gemini Web MCP server.
 
-Read any DRM-free `.epub` or digital `.pdf` in natural, high-accuracy Burmese on your phone—without paying token costs for chapters you never read, and without waiting minutes when you tap **Next**.
-
-> **Who this is for:**
-> - **Everyday readers & family members** who just want to drop a book, open Google Docs on their phone, and read cleanly in Burmese.
-> - **Builders & AI translators** looking for an architecture that solves Burmese token expansion (~4.5–5×), register mixing (`သည်/၏` vs `တယ်/ရဲ့`), Zawgyi contamination, and slow chapter waits.
+Upload an `.epub` or digital `.pdf` in the web app, connect Gemini Web via OAuth-protected MCP (`/mcp`), import the downloadable Gemini skill ZIP, and read finished Burmese chapters in a warm serif layout with offline IndexedDB caching.
 
 ---
 
-## How It Works ("Zero-Wait Instant Next" Hidden Buffer, v2.1)
+## Quick Start for Readers
 
-Instead of translating an entire 300-page book upfront (which wastes tokens if you stop at Chapter 3) or making you wait minutes while the next buffer translates, **Sar Oak Sin v2.1** keeps **one reading session ahead** in a hidden Drive folder (`_buffer/`) and uses **atomic promotion + Card-First Yield**:
+1. Sign in at **[sar-oak-sin.vercel.app](https://sar-oak-sin.vercel.app)** with an allowlisted Google account (`ALLOWED_EMAILS`).
+2. Upload an `.epub` or text-based `.pdf` file on the shelf (up to 50 MB).
+3. Click **Download Gemini Skill (.zip)** in the app header (`GET /api/skill/download`). It packages [`skill/SKILL.md`](skill/SKILL.md) (with your live server URL filled in) and [`skill/references/burmese-craft.md`](skill/references/burmese-craft.md). Import that `.zip` as a Custom Skill in Gemini Web.
+4. Add `https://sar-oak-sin.vercel.app/mcp` as an MCP Connector in Gemini Web and authorize via OAuth (`/auth/consent`).
+5. Ask Gemini to check your shelf (`shelf_status`) or translate a chapter. When finished, Gemini returns a direct `/read/<bookId>/<chapter>` link.
 
-```mermaid
-flowchart LR
-  Drop["Drop EPUB or PDF (Chat or 00_INBOX/)"] --> Inspect["book_tool.py: Parse TOC, Filter Glossary & Extract Diagrams (0 tokens)"]
-  Inspect --> Translate["Isolated Subagent(s): 7-Dimension Burmese + Self-Clean + Pack + Drive Upload"]
-  Translate --> Clean["book_tool.py clean: Fluency Score >= 90, NFC, Particles, Spacing QA"]
-  Clean --> Publish["Tabbed Google Doc (🗺️ Briefing | 📖 Glossary | 📘 Chapters) + Noto Sans Myanmar"]
-  Clean -. "Self-Uploading Buffer (_buffer/)" .-> Buffer["Hidden .buffer.zip in Drive"]
-  Buffer -. "Next (New Chat) -> promote-buffer (~10-15s) -> Instant Control Card FIRST!" .-> Publish
+### မြန်မာလို အတိုချုံး (Usage in Burmese)
+
+1. [sar-oak-sin.vercel.app](https://sar-oak-sin.vercel.app) မှာ Allowlist ဝင်ထားတဲ့ Google Account နဲ့ Sign in ဝင်ပြီး EPUB သို့မဟုတ် PDF စာအုပ် တင်ပါ။
+2. ညာဘက်အပေါ်နားက **Download Gemini Skill (.zip)** ကို နှိပ်ဒေါင်းပြီး Gemini Web ထဲ Custom Skill အဖြစ် ထည့်ပါ (MCP Connector URL ကိုလည်း ချိတ်ထားပါ)။
+3. Gemini ကို *"ငါ့စာအုပ်စင် စစ်ပေး"* (သို့) *"အခန်း (၁) ဘာသာပြန်ပေး"* လို့ ခိုင်းပြီး ပြန်ပေးတဲ့ Reader Link ကနေ ဖုန်းနဲ့ရော ကွန်ပျူတာနဲ့ပါ အေးအေးဆေးဆေး ဖတ်နိုင်ပါတယ်။
+
+---
+
+## Local Development
+
+**Requirements:** Node.js 22+, `pnpm`.
+
+```bash
+cp .env.example .env.local
+pnpm install
+pnpm db:migrate
+pnpm dev
 ```
 
-### Why the Burmese Output Reads Like Native Prose (v2.0) & Delivers Zero-Wait UX (v2.1)
-Inspired originally by saturngod's [Sagar](https://github.com/saturngod/Sagar) and corpus-calibrated Burmese NLP validation, **Sar Oak Sin v2.0–v2.1** goes much further by solving the deeper syntactic translationese patterns that still make typical AI Burmese sound stiff, while delivering instant Control Cards on `Next`:
+With `.env.example` defaults, the app runs against an embedded local database (`pglite://./var/pglite`), stores uploaded files under `./var/blobs`, and enables `DEV_AUTH_BYPASS=true` so you can test the UI without OAuth.
 
-| Translationese Pattern (Typical AI Burmese) | Sar Oak Sin Transformation |
-|---|---|
-| **Calqued `သူမ` (`thu-ma`)** repeated 15–25× for *she/her* | Uses gender-neutral **`သူ` / `သူ့`**, the person's name/role, or pro-drop |
-| **Inanimate `သူတို့`** referring to concepts, maps, or rules | Reserves `သူတို့` strictly for humans; uses **zero-anaphora (`Ø`)** or `အဲဒါတွေ` |
-| **Textbook `သင် / သင့်ရဲ့`** for generic advice *you/your* | Uses reflexive **`ကိုယ် / ကိုယ့်`**, pro-drop `Ø`, or inclusive `ကျွန်တော်တို့` |
-| **`Verb + မှု` nominalisation flood** (3–4+ per 100 words) | Unpacks abstract nouns (`-tion/-ment/-ity`) into living verb clauses (`...တာ`, `...လို့`, `...တဲ့အတွက်`) |
-| **Topic marker monotony (`X ဟာ ... ဖြစ်ပါတယ်`)** | Rotates by role (`ဆိုတာ`, `ကတော့`, `က`, `Ø`) and trims copula padding into crisp `...တာပါ` |
-| **Left-branching 20-word `...တဲ့ [Noun]` pileups** | States the head judgment first, then unrolls clauses forward (`ဘာလို့လဲဆိုတော့ ...`) |
-| **Literary leaks inside headings** (`သည်` / `၏` / `များဆိုင်ရာ`) | Enforces clean modern spoken register across headings, epigraphs, and prose |
-
-Plus:
-- **Zero-Wait Card-First `Next` (`book_tool.py promote-buffer`):** One atomic ~10s command promotes all ready `.buffer.zip` files into tabbed Google Docs, updates `🗺️ Briefing & Map` & `📖 Glossary`, renders your **Inline Control Card FIRST at ~12–15s** so you read immediately—and only launches **self-uploading background buffer subagents** asynchronously behind it.
-- **Zero-Token Deterministic Fluency Scorecard (`book_tool.py clean`):** Computes a live `fluency_score` (0–100, requiring `>= 90` before publishing), enforces Unicode NFC, rejects Zawgyi (`V1`/`V11`), repairs split particles, fixes spacing around English loanwords (`systemကို` → `system ကို`), and prevents `ကျွန်တော်တို့` / `ဟာ` monotony.
-- **Burmese-Default Chat & UI (Switchable to English Anytime):** Responds in natural modern spoken Burmese by default—even after short commands like `Start` or `Next`—and switches smoothly to English whenever you ask (`"Speak in English"` / `"မြန်မာလို ပြောပါ"`).
-- **Google Docs Comment Auto-Improve Loop:** Highlight any awkward sentence in Google Docs on your phone and leave a comment. Sar Oak Sin folds your feedback into `📖 Glossary & Concepts` and upcoming buffers automatically.
+> **Security guard:** [`src/lib/config.ts`](src/lib/config.ts) throws at startup if `DEV_AUTH_BYPASS=true` is ever combined with `VERCEL=1`, `VERCEL_ENV`, or an `https://` `PUBLIC_BASE_URL`.
 
 ---
 
-## Quick Setup in Antigravity (4 Steps)
+## Environment Variables
 
-1. **Connect Plugins:** In Antigravity → **Customizations → Plugins**, connect **Google Drive** and **Google Docs**.
-2. **Create a Project:** Create an Antigravity Project (e.g. `Sar Oak Sin`) and attach this GitHub repository (`zayyehtut/sar-oak-sin`). Antigravity automatically discovers `.agents/skills/sar-oak-sin/`—no manual installation or API keys needed.
-3. **Add a Book:** Drag an `.epub` or `.pdf` directly into a chat *(for files over ~50 MB, drop them into `Google Drive → Sar Oak Sin → 00_INBOX/`)* and type **`Start`**.
-4. **Read on Your Phone:** Open the clickable **`00_BOOKSHELF`** or book link in the Google Docs app. When you want the next 2 chapters, open a **New Chat** in your Project and type **`Next`**.
+| Variable | Required In | Purpose |
+| --- | --- | --- |
+| `PUBLIC_BASE_URL` | All | Canonical origin without trailing slash (e.g. `https://sar-oak-sin.vercel.app`) |
+| `DATABASE_URL` | All | `pglite://./var/pglite` locally, or pooled Neon Postgres URL in prod |
+| `DATABASE_URL_UNPOOLED` | Migrations | Direct unpooled Neon Postgres URL used by `pnpm db:migrate` |
+| `NEON_AUTH_BASE_URL` | Prod / Auth | Managed Neon Auth base URL (`.../neondb/auth`) |
+| `NEON_AUTH_COOKIE_SECRET` | Prod / Auth | >=32-char cookie signing secret (`SESSION_SECRET` alias supported) |
+| `ALLOWED_EMAILS` | Prod / Auth | Comma-separated Google emails permitted in web UI, API, and `/mcp` |
+| `MCP_CONNECTOR_NAME` | Optional | Connector label injected into skill exports (default `SarOakSin`) |
+| `MCP_ALLOWED_ORIGINS` | Optional | Comma-separated CORS origins (defaults to `https://gemini.google.com`) |
+| `DEV_AUTH_BYPASS` | Local dev only | `true` skips Neon Auth locally using `DEV_OWNER_EMAIL` |
+| `AWS_ENDPOINT_URL_S3` | Prod storage | S3-compatible / Neon Object Storage endpoint (omit locally to use `./var/blobs`) |
+| `AWS_ACCESS_KEY_ID` | Prod storage | S3 access key ID |
+| `AWS_SECRET_ACCESS_KEY` | Prod storage | S3 secret access key |
+| `AWS_REGION` | Prod storage | Signing region (`auto` by default) |
+| `S3_UPLOADS_BUCKET` | Prod storage | Raw EPUB/PDF upload bucket (`UPLOADS_BUCKET` alias supported) |
+| `S3_MEDIA_BUCKET` | Prod storage | Extracted chapter image bucket (`MEDIA_BUCKET` alias supported) |
+| `LOCAL_BLOB_DIR` | Optional | Custom local disk blob folder when S3 is unconfigured (default `./var/blobs`) |
+| `OPS_CHECK_URL` | Optional | Neon Function opscheck endpoint (or `NEON_BRANCH_ID` + `NEON_FUNCTION_HOST_SUFFIX`) |
+| `OPS_CHECK_TOKEN` | Optional | Bearer token sent to the opscheck endpoint |
 
 ---
 
-## Daily Commands
+## Architecture & Repository Map
 
-| Command | What it does |
-|---|---|
-| **`Start`** *(with file or after dropping in `00_INBOX/`)* | Inspects book, creates `🗺️ Briefing & Map` + `📖 Glossary` + opening 2 chapters (`fluency_score >= 90`), shows Control Card immediately while background subagents fill `_buffer/` |
-| **`Next`** *(always in a New Chat!)* | Runs atomic `promote-buffer` (~10s), renders Control Card FIRST at ~12–15s so you start reading with zero wait, while self-uploading subagents refill `_buffer/` asynchronously |
-| **`Books`** | Shows active books, progress, and 1-tap links via an inline Control Card |
-| **`Skip`** / **`Summarize chapters 5 to 8`** | Adds short Burmese takeaways to `🗺️ Briefing & Map` so you can skip slow chapters |
-| **`Translate chapter 7`** | Jumps straight to any chapter |
-| **`Polish chapter N`** | Runs 7-Dimension Burmese smoothness upgrade + `fluency_score >= 90` check on an existing tab |
-| **`Fix term: X -> Y`** | Locks a name or concept spelling across `📖 Glossary` and future chapters |
-| **`Speak in English`** / **`မြန်မာလို ပြောပါ`** | Switches assistant & Control Card UI language between Burmese (default) and English |
-| **`Archive <book>`** | Moves finished/paused books to `02_FINISHED_OR_PAUSED/` without losing progress |
-
----
-
-## Repository Structure
+For developers and AI coding agents navigating the codebase:
 
 ```text
-sar-oak-sin/
-├── README.md
-├── LICENSE
-└── .agents/skills/sar-oak-sin/
-    ├── SKILL.md                   # Portable workflow, language mode & Instant-Next buffer protocol
-    ├── references/
-    │   └── burmese-craft.md       # 7-Dimension smoothness framework, orthography, register & MLF rules
-    └── scripts/
-        └── book_tool.py           # Pure-stdlib EPUB parser, PyMuPDF PDF extractor, buffer packer & Burmese fluency scorer
+.
+├── src/
+│   ├── app/
+│   │   ├── page.tsx                              # Bookshelf home (BookshelfGrid + Upload + Storage drawer)
+│   │   ├── book/[bookId]/page.tsx                # Book overview, chapter list, glossary & actions
+│   │   ├── read/[bookId]/[chapter]/page.tsx      # Burmese chapter reader + recaps, takeaways & font/theme prefs
+│   │   ├── auth/{sign-in,consent}/page.tsx       # Neon Auth login & OAuth MCP consent screen
+│   │   ├── mcp/route.ts                          # Streamable HTTP MCP endpoint + CORS & Bearer auth
+│   │   ├── .well-known/oauth-protected-resource/ # OAuth 2.0 Protected Resource metadata for Gemini Web
+│   │   └── api/
+│   │       ├── auth/[...path]/route.ts           # Neon Auth handler
+│   │       ├── books/**                          # Book CRUD, chapters, glossary, archive & source pruning
+│   │       ├── uploads/{presign,complete,local}/ # Direct/presigned EPUB & PDF upload pipeline
+│   │       ├── assets/[bookId]/[filename]/       # Authorized chapter diagram/image streaming
+│   │       ├── skill/download/route.ts           # Builds authenticated user's sar-oak-sin-skill.zip
+│   │       └── health/functions/route.ts         # Neon Function health proxy
+│   ├── components/                               # React client UI (Shelf, Reader, Upload modal, Storage drawer)
+│   ├── db/                                       # Drizzle schema, PGlite/Neon driver, repository & migrate.ts
+│   ├── lib/
+│   │   ├── auth/                                 # Neon Auth session + JWKS MCP JWT verifier + owner allowlist
+│   │   ├── burmese/                              # Cleaner, deterministic fluency QA gates, reading time
+│   │   ├── epub/                                 # EPUB XML/HTML parser, image extractor & smart chunker
+│   │   ├── pdf/                                  # unpdf digital PDF extractor & heading/chapter detector
+│   │   ├── markdown.ts                           # remark + rehype-sanitize HTML renderer
+│   │   ├── storage/                              # S3 presign/put/get, local blob store & quota accounting
+│   │   ├── skill/archive.ts                      # Builds sar-oak-sin-skill.zip from skill/ + PUBLIC_BASE_URL
+│   │   └── services/books.ts                     # Shared business logic used by both REST API and MCP tools
+│   ├── mcp/tools.ts                              # 7 MCP tools registered via mcp-handler
+│   └── proxy.ts                                  # Next.js 16 request proxy guarding /, /book/*, /read/*
+├── skill/                                        # Gemini Web skill source & Burmese translation craft guide
+├── infra/functions/opscheck.ts                   # Neon edge/function health & DB probe
+├── drizzle/                                      # SQL migrations generated by drizzle-kit
+├── public/                                       # Self-hosted Noto Sans Myanmar fonts, icons, manifest & sw.js
+├── tests/                                        # Vitest unit/integration suite + node:test opscheck suite
+└── legacy/antigravity-gdocs/                     # Archived v2.1 Antigravity + Google Docs local prototype
 ```
 
-Run the built-in unit tests locally:
-```bash
-python3 .agents/skills/sar-oak-sin/scripts/book_tool.py test
-```
+### Database Schema (`src/db/schema.ts`)
+
+1. `books` — metadata, `format` (`epub` | `pdf`), `register` (`modern` | `literary`), `status` (`inbox` | `reading` | `archived`), chapter counts, source size, owner email.
+2. `chapters` — per-chapter English & Burmese titles, EPUB locator or PDF `start_page`/`end_page`, chunk count, stitched `source_md` / `translated_md`, `recap_my`, `takeaways_json` (`jsonb`), `last_read_scroll_pct`.
+3. `chunks` — ordered translation packets with `source_md`, `translated_md`, `fluency_score`, `qa_report_json` (`jsonb`), and `status` (`pending` | `needs_polish` | `verified`).
+4. `glossary_terms` — per-book unique `(book_id, lower(en_term))` -> `my_term` terminology lock.
+5. `assets` — extracted chapter diagrams/images mapped to `./assets/<filename>` in chapter Markdown.
+6. `pending_uploads` — short-lived upload tokens binding owner email, format, and expected size before ingestion.
 
 ---
 
-## မြန်မာလို အလွယ်တကူ အသုံးပြုနည်း (Burmese Quick-Start)
+## MCP Server Contract (`/mcp`)
 
-Antigravity နဲ့ Coding မသိတဲ့သူတောင် ဒီ ၃ ချက်တည်းနဲ့ ဖုန်းထဲက Google Docs မှာ မြန်မာလို စာအုပ်ဖတ်နိုင်ပါတယ်-
+All MCP requests require a valid OAuth Bearer token verified via Neon Auth JWKS ([`src/lib/auth/mcp-verifier.ts`](src/lib/auth/mcp-verifier.ts)), whose email claim must appear in `ALLOWED_EMAILS`.
 
-### ၁။ တစ်ခါတည်း Setup (၂ မိနစ်)
-1. Antigravity → **Customizations → Plugins** ထဲမှာ **Google Drive** နဲ့ **Google Docs** ကို ချိတ်လိုက်ပါ။
-2. Antigravity ထဲမှာ Project အသစ်တစ်ခု (`Sar Oak Sin` လို့ နာမည်ပေး) ဖွင့်ပြီး ဒီ GitHub repo ကို Attach လုပ်လိုက်ပါ။
+| Tool | Key Inputs | Purpose |
+| --- | --- | --- |
+| `shelf_status` | `status_filter?` | Lists books on shelf, chapter readiness, direct reader links, and storage quota |
+| `start_book` | `book_id`, `register?`, `title_my?` | Locks voice register (`modern` \| `literary`), moves `inbox` -> `reading`, returns chapter map |
+| `get_chunk_packet` | `book_id`, `chapter_index`, `chunk_index?`, `chunk_word_target?` | Parses chapter on demand and returns next unverified chunk + active glossary + verified tail |
+| `save_and_verify_chunk` | `book_id`, `chapter_index`, `chunk_index`, `burmese_md`, `new_glossary_terms?`, `reopen?`, `include_next_packet?` | Saves Burmese chunk, runs deterministic QA gates, updates glossary, optionally returns next chunk inline |
+| `finish_chapter` | `book_id`, `chapter_index`, `title_my`, `recap_my`, `takeaways_my` | Ensures all chunks are verified, stitches chapter Markdown, returns `readerUrl` |
+| `skip_chapter` | `book_id`, `chapter_index`, `title_my`, `recap_my`, `takeaways_my` | Marks front matter or optional chapters `skipped` with Burmese summary + 3 takeaways |
+| `manage_glossary` | `book_id`, `action` (`list` \| `upsert` \| `delete`), `terms?` | Reads or edits per-book `English -> Burmese` glossary entries |
 
-### ၂။ နေ့စဉ် စာဖတ်နည်း (မြန်မာဘာသာ Default + English ပြောင်းလို့ရ)
-- **Chat ထဲမှာ မြန်မာလို Default ပြောပေးပါတယ်-** `Start`၊ `Next` လို အင်္ဂလိပ်စာလုံးတိုလေး ရိုက်ရင်တောင် စာအုပ်စင်က နားလည်ရလွယ်တဲ့ မြန်မာစကားပြောနဲ့ ပြန်ဖြေပေးမှာပါ။ *(English လို ပြောစေချင်ရင် `"Speak in English"` လို့ ပြောလိုက်ရုံနဲ့ ချက်ချင်း ပြောင်းပေးပါတယ်။)*
-1. **စာအုပ်အသစ် စဖတ်ဖို့ — `Start`**
-   - New Chat ဖွင့်ပြီး ဖတ်ချင်တဲ့ `.epub` သို့မဟုတ် `.pdf` ကို chat ထဲ ဆွဲထည့် (ဖိုင် 50MB ကျော်ရင် Google Drive `Sar Oak Sin → 00_INBOX` ထဲ ထည့်) ပြီး **`Start`** လို့ ရိုက်လိုက်ပါ။
-   - ခဏနေရင် Chat ထဲမှာ Card လေး ပေါ်လာပါမယ် — **`စာအုပ်ဖွင့်ဖတ်မယ်`** ခလုတ်ကို နှိပ်ပြီး ဖုန်း Google Docs မှာ ဖတ်ရုံပါပဲ။
-2. **ဖုန်းမှာ ဖတ်ရင်း ပြင်ချင်တာရှိရင် — Comment ထားခဲ့ပါ**
-   - ဘာသာပြန်ထောက်နေတဲ့ စာကြောင်းကို Google Docs မှာ ဖိပြီး Comment လေး ရေးထားလိုက်ပါ (ဥပမာ- `"စကားပြောပိုပေါ့ပါးချင်တယ်"` သို့မဟုတ် `"ဒီနာမည်ကို X လို့သုံး"`)။ နောက်အခန်းတွေမှာ စနစ်က အလိုအလျောက် ပြင်သွားပါမယ်။
-3. **နောက်အခန်း ဆက်ဖတ်ချင်ရင် — New Chat ဖွင့်ပြီး `Next`**
-   - ဖတ်နေတဲ့ အခန်းပြီးခါနီး ဒါမှမဟုတ် ပြီးသွားတဲ့အခါ **Chat အသစ် (New Chat)** ဖွင့်ပြီး **`Next`** လို့ တစ်လုံးတည်း ရိုက်လိုက်ပါ။
-   - ကြိုတင်ဘာသာပြန်ထားတဲ့ Buffer ထဲက အခန်းသစ်တွေကို စက္ကန့်ပိုင်းအတွင်း Google Doc ထဲ တန်းထည့်ပေးပြီး ချက်ချင်း ဖတ်လို့ရပါပြီ။ *(Chat အဟောင်းထဲ ဆက်မရိုက်ဘဲ New Chat ဖွင့်မှ Antigravity Quota မကုန်ဘဲ အမြဲပေါ့ပါးနေမှာပါ။)*
+---
+
+## Verification & Key Invariants
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) and pre-merge checks run all six gates:
+
+```bash
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm test:opscheck
+pnpm build
+cmp -s skill/references/burmese-craft.md legacy/antigravity-gdocs/references/burmese-craft.md
+```
+
+Architectural invariants to preserve when modifying code:
+
+- **Proxy auth boundary:** Route protection lives in [`src/proxy.ts`](src/proxy.ts) (Next.js 16 convention) backed by `@neon/auth`. API routes, `/api/skill/download`, and `/mcp` independently enforce session/JWT auth and `ALLOWED_EMAILS`.
+- **Skill ZIP tracing:** `/api/skill/download` reads `./skill/` via [`src/lib/skill/archive.ts`](src/lib/skill/archive.ts) and depends on `outputFileTracingIncludes` in [`next.config.ts`](next.config.ts).
+- **Burmese craft guide sync:** [`skill/references/burmese-craft.md`](skill/references/burmese-craft.md) and [`legacy/antigravity-gdocs/references/burmese-craft.md`](legacy/antigravity-gdocs/references/burmese-craft.md) must remain byte-identical.
+- **Deterministic translation QA:** [`src/lib/burmese/fluency.ts`](src/lib/burmese/fluency.ts) validates register particles, spacing, completeness ratio, untranslated English blocks (`V8`), glossary matches, fenced code preservation, and `./assets/...` image links before marking chunks `verified`.
+- **Safe Markdown rendering:** Chapter and recap HTML always passes through `remark` + `rehype-sanitize` in [`src/lib/markdown.ts`](src/lib/markdown.ts).
+
+---
+
+## Legacy Prototype
+
+The original v2.1 local Antigravity + Google Docs + Python (`ebooklib`, `gdocs`, `gdrive`) prototype is preserved under [`legacy/antigravity-gdocs/`](legacy/antigravity-gdocs/README.md) and tagged in Git as `v2.1-antigravity-legacy` (branch `legacy/antigravity-gdocs`, commit `1d8c20b`).
