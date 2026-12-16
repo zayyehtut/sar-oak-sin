@@ -34,6 +34,7 @@ export default async function BookDetailPage({ params }: PageProps) {
       initialBook={detail.book}
       initialChapters={detail.chapters}
       initialGlossary={detail.glossary}
+      initialReaderNotes={detail.readerNotes}
       connectorName={cfg.mcpConnectorName}
     />
   );

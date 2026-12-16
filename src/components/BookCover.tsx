@@ -44,9 +44,9 @@ export function BookCover({
   progressPct = 0,
   size = "md",
 }: BookCoverProps) {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const displayTitle = titleMy?.trim() || title;
-  const showRealCover = Boolean(coverUrl) && !imgFailed;
+  const showRealCover = Boolean(coverUrl) && failedUrl !== coverUrl;
 
   const sizeClasses =
     size === "lg"
@@ -66,9 +66,9 @@ export function BookCover({
         <img
           src={coverUrl ?? ""}
           alt={displayTitle}
-          loading="lazy"
+          loading={size === "lg" ? "eager" : "lazy"}
           decoding="async"
-          onError={() => setImgFailed(true)}
+          onError={() => setFailedUrl(coverUrl ?? null)}
           className="h-full w-full object-cover"
         />
       ) : (

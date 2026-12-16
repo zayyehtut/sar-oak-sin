@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 import * as cheerio from "cheerio";
 import { XMLParser } from "fast-xml-parser";
 import JSZip from "jszip";
 import sharp from "sharp";
 import type { CoverPalette } from "@/db/schema";
+import { extractCandidateTerms } from "@/lib/burmese/cleaner";
 import { UploadError } from "@/lib/errors";
 
 interface DomNode {
@@ -22,6 +24,8 @@ interface DomElement extends DomNode {
 const MIN_IMAGE_DIM = 100;
 const MAX_UNCOMPRESSED_ZIP_BYTES = 160 * 1024 * 1024;
 const MAX_ZIP_ENTRIES = 6000;
+const DECORATIVE_NAME_RE =
+  /(?:ornament|divider|break|flourish|dingbat|spacer|rule|separator|vignette|fleuron|asterism)/i;
 
 const PALETTES: CoverPalette[] = [
   "jade",
@@ -72,11 +76,73 @@ export interface ExtractedChapterContent {
   assets: ExtractedChapterAsset[];
 }
 
+export interface BookDigestChapter {
+  chapterIndex: number;
+  title: string;
+  wordCount: number;
+  imageCount: number;
+  suggestedSkip: boolean;
+  skipReason?: string;
+  headings: string[];
+  excerpt: string;
+}
+
+export interface BookDigestResult {
+  title: string;
+  author: string;
+  description: string;
+  format: "epub" | "pdf";
+  totalChapters: number;
+  totalWords: number;
+  chapters: BookDigestChapter[];
+  candidateTerms: Array<{ term: string; count: number }>;
+}
+
 interface ManifestItem {
   id: string;
   href: string;
   mediaType: string;
   properties: string;
+}
+
+export function cleanMetadataText(raw: string | null | undefined): string {
+  if (!raw) return "";
+  let s = String(raw);
+  for (let pass = 0; pass < 2; pass += 1) {
+    s = s
+      .replace(/<br\s*\/?>/gi, " ")
+      .replace(/<\/(?:p|div|li|h[1-6])>/gi, " ")
+      .replace(/<\/?[a-zA-Z!][^>]*>/g, " ");
+    if (/&(?:#\d+|#x[\da-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);/.test(s)) {
+      const $ = cheerio.load(`<div id="saroak-meta">${s}</div>`, { xml: false });
+      s = $("#saroak-meta").text();
+    }
+    if (!/<\/?[a-zA-Z!][^>]*>/.test(s)) {
+      // One more decode check if nested entities turned into entities, otherwise done
+      if (!/&(?:#\d+|#x[\da-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);/.test(s)) {
+        break;
+      }
+    }
+  }
+  return s
+    .replace(/\u00a0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function isLikelySkippableTitle(title: string, wordCount: number): string | null {
+  const clean = title.trim();
+  if (
+    /^(?:title\s*page|copyright(?:\s+page)?|half\s*title|dedication|contents|table\s*of\s*contents|epigraph|acknowledgments?|acknowledgements?|about\s+the\s+author|also\s+by|index|endnotes?|notes|bibliography|selected\s+bibliography|colophon|what[’']?s\s+next(?:\s+on\s+your\s+reading\s+list)?)/i.test(
+      clean
+    )
+  ) {
+    return "front_or_back_matter";
+  }
+  if (wordCount < 90) {
+    return "very_short_page";
+  }
+  return null;
 }
 
 export function chooseCoverPalette(seed: string): CoverPalette {
@@ -108,6 +174,7 @@ function createXmlParser(): XMLParser {
         "rootfile",
         "item",
         "itemref",
+        "reference",
         "nav",
         "navPoint",
         "meta",
@@ -209,6 +276,28 @@ interface ParsedEpubPackage {
   coverHref: string | null;
 }
 
+async function extractFirstImageHrefFromXhtml(
+  zip: JSZip,
+  xhtmlHref: string
+): Promise<string | null> {
+  const entry = findZipEntry(zip, xhtmlHref);
+  if (!entry) return null;
+  try {
+    const html = await entry.async("string");
+    const docDir =
+      path.posix.dirname(xhtmlHref) === "." ? "" : path.posix.dirname(xhtmlHref);
+    const $ = cheerio.load(html, { xml: false });
+    const imgEl = $("img[src], image").first();
+    const rawSrc =
+      imgEl.attr("src") ?? imgEl.attr("xlink:href") ?? imgEl.attr("href") ?? "";
+    if (!rawSrc.trim()) return null;
+    const norm = toPosixNorm(docDir, rawSrc.trim());
+    return findZipEntry(zip, norm) ? norm : null;
+  } catch {
+    return null;
+  }
+}
+
 async function parseEpubPackage(zip: JSZip): Promise<ParsedEpubPackage> {
   const containerFile = findZipEntry(zip, "META-INF/container.xml");
   if (!containerFile) {
@@ -240,10 +329,11 @@ async function parseEpubPackage(zip: JSZip): Promise<ParsedEpubPackage> {
   const metadata = (pkg.metadata as Record<string, unknown>) ?? {};
   const manifestObj = (pkg.manifest as Record<string, unknown>) ?? {};
   const spineObj = (pkg.spine as Record<string, unknown>) ?? {};
+  const guideObj = (pkg.guide as Record<string, unknown>) ?? {};
 
-  const title = textOfNode(metadata.title) || "Untitled Book";
-  const author = textOfNode(metadata.creator) || "";
-  const description = textOfNode(metadata.description) || "";
+  const title = cleanMetadataText(textOfNode(metadata.title)) || "Untitled Book";
+  const author = cleanMetadataText(textOfNode(metadata.creator)) || "";
+  const description = cleanMetadataText(textOfNode(metadata.description)) || "";
 
   let coverIdFromMeta = "";
   const metaList = Array.isArray(metadata.meta)
@@ -303,6 +393,39 @@ async function parseEpubPackage(zip: JSZip): Promise<ParsedEpubPackage> {
     if (!idref || linear === "no") continue;
     const mItem = manifest.get(idref);
     if (mItem) spineHrefs.push(mItem.href);
+  }
+
+  // EPUB 2 <guide><reference type="cover" .../></guide> and first-spine cover page fallback
+  if (!coverHref) {
+    const guideRefs = Array.isArray(guideObj.reference)
+      ? (guideObj.reference as Array<Record<string, unknown>>)
+      : [];
+    for (const ref of guideRefs) {
+      const refType = String(ref["@_type"] ?? "").toLowerCase();
+      const refHref = toPosixNorm(opfDir, String(ref["@_href"] ?? ""));
+      if (refType === "cover" && refHref) {
+        if (/\.(?:webp|png|jpe?g|gif)$/i.test(refHref) && findZipEntry(zip, refHref)) {
+          coverHref = refHref;
+          break;
+        }
+        const extracted = await extractFirstImageHrefFromXhtml(zip, refHref);
+        if (extracted) {
+          coverHref = extracted;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!coverHref && coverIdFromMeta) {
+    const coverPage = manifest.get(coverIdFromMeta);
+    if (coverPage && !coverPage.mediaType.startsWith("image/")) {
+      coverHref = await extractFirstImageHrefFromXhtml(zip, coverPage.href);
+    }
+  }
+
+  if (!coverHref && spineHrefs[0] && /\bcover\b/i.test(spineHrefs[0])) {
+    coverHref = await extractFirstImageHrefFromXhtml(zip, spineHrefs[0]);
   }
 
   const tocMap = new Map<string, string>();
@@ -384,6 +507,132 @@ async function parseEpubPackage(zip: JSZip): Promise<ParsedEpubPackage> {
   };
 }
 
+async function getImageDimensionsSafe(
+  rawBytes: Buffer
+): Promise<{ width: number; height: number } | null> {
+  try {
+    const meta = await sharp(rawBytes).metadata();
+    const width = meta.width ?? 0;
+    const height = meta.height ?? 0;
+    return width > 0 && height > 0 ? { width, height } : null;
+  } catch {
+    return null;
+  }
+}
+
+function isLikelyDecorativeMetrics(
+  width: number,
+  height: number,
+  countInScope: number,
+  nameHint = ""
+): boolean {
+  if (width <= 0 || height <= 0) return false;
+  const area = width * height;
+  const aspect = width / height;
+  if (DECORATIVE_NAME_RE.test(nameHint) && area <= 450_000) {
+    return true;
+  }
+  if (countInScope >= 2 && height < 320 && aspect >= 2.1) {
+    return true;
+  }
+  if (countInScope >= 3 && area <= 300_000) {
+    return true;
+  }
+  return false;
+}
+
+interface DecorativeImageFilter {
+  hrefs: Set<string>;
+  hashes: Set<string>;
+}
+
+async function collectEpubDecorativeImages(
+  zip: JSZip,
+  spineHrefs: string[]
+): Promise<DecorativeImageFilter> {
+  const hrefCounts = new Map<string, number>();
+  const hrefMaxPerDoc = new Map<string, number>();
+  const imgTagRe =
+    /<(?:img|image)\b[^>]*?(?:src|xlink:href|href)\s*=\s*["']([^"']+)["']/gi;
+
+  for (const docHref of spineHrefs) {
+    const entry = findZipEntry(zip, docHref);
+    if (!entry) continue;
+    let html = "";
+    try {
+      html = await entry.async("string");
+    } catch {
+      continue;
+    }
+    const docDir =
+      path.posix.dirname(docHref) === "." ? "" : path.posix.dirname(docHref);
+    const localCounts = new Map<string, number>();
+    for (const m of html.matchAll(imgTagRe)) {
+      const rawSrc = (m[1] ?? "").trim();
+      if (!rawSrc) continue;
+      const norm = toPosixNorm(docDir, rawSrc);
+      if (!norm) continue;
+      hrefCounts.set(norm, (hrefCounts.get(norm) ?? 0) + 1);
+      localCounts.set(norm, (localCounts.get(norm) ?? 0) + 1);
+    }
+    for (const [norm, c] of localCounts.entries()) {
+      hrefMaxPerDoc.set(norm, Math.max(hrefMaxPerDoc.get(norm) ?? 0, c));
+    }
+  }
+
+  const hrefs = new Set<string>();
+  const hashes = new Set<string>();
+  const byHash = new Map<
+    string,
+    { total: number; maxPerDoc: number; width: number; height: number; hrefs: string[] }
+  >();
+
+  for (const [href, total] of hrefCounts.entries()) {
+    const maxPerDoc = hrefMaxPerDoc.get(href) ?? 1;
+    if (!DECORATIVE_NAME_RE.test(href) && total < 2 && maxPerDoc < 2) {
+      continue;
+    }
+    const entry = findZipEntry(zip, href);
+    if (!entry) continue;
+    try {
+      const raw = await entry.async("nodebuffer");
+      const dims = await getImageDimensionsSafe(raw);
+      if (!dims) continue;
+      const hash = createHash("sha256").update(raw).digest("hex");
+      const cur = byHash.get(hash) ?? {
+        total: 0,
+        maxPerDoc: 0,
+        width: dims.width,
+        height: dims.height,
+        hrefs: [],
+      };
+      cur.total += total;
+      cur.maxPerDoc = Math.max(cur.maxPerDoc, maxPerDoc);
+      cur.hrefs.push(href);
+      byHash.set(hash, cur);
+    } catch {
+      // ignore invalid candidate
+    }
+  }
+
+  for (const [hash, info] of byHash.entries()) {
+    const nameMatch = info.hrefs.some((h) => DECORATIVE_NAME_RE.test(h));
+    if (
+      isLikelyDecorativeMetrics(
+        info.width,
+        info.height,
+        Math.max(info.total, info.maxPerDoc),
+        nameMatch ? "ornament" : ""
+      )
+    ) {
+      hashes.add(hash);
+      for (const h of info.hrefs) hrefs.add(h);
+    }
+  }
+
+  return { hrefs, hashes };
+}
+
 async function convertToSafeWebp(
   rawBytes: Buffer,
   options: { maxWidth?: number; maxHeight?: number; minDim?: number } = {}
@@ -416,6 +665,7 @@ export async function extractXhtmlBlocks(input: {
   zip?: JSZip | null;
   extractImages?: boolean;
   chapterIndex?: number;
+  decorativeFilter?: DecorativeImageFilter;
 }): Promise<ExtractedChapterContent & { imageCount: number }> {
   const xhtmlText =
     typeof input.xhtmlBytes === "string"
@@ -441,7 +691,10 @@ export async function extractXhtmlBlocks(input: {
     pendingImages.push({ src, alt: altRaw, placeholderIndex });
   }
 
-  function renderInline(el: DomNode): string {
+  function renderInline(
+    el: DomNode,
+    inlineImages: Array<{ src: string; alt: string }>
+  ): string {
     if (el.type === "text") {
       return el.data ?? "";
     }
@@ -455,11 +708,19 @@ export async function extractXhtmlBlocks(input: {
     if (tag === "img") {
       const src = $(domEl as never).attr("src") ?? "";
       const alt = ($(domEl as never).attr("alt") ?? "").replace(/\s+/g, " ").trim();
-      queueImage(src, alt);
+      if (src.trim()) inlineImages.push({ src: src.trim(), alt });
+      return "";
+    }
+    if (tag === "image") {
+      const href =
+        $(domEl as never).attr("xlink:href") ?? $(domEl as never).attr("href") ?? "";
+      if (href.trim()) inlineImages.push({ src: href.trim(), alt: "" });
       return "";
     }
 
-    const inner = (domEl.children ?? []).map(renderInline).join("");
+    const inner = (domEl.children ?? [])
+      .map((child) => renderInline(child, inlineImages))
+      .join("");
     const trimmed = inner.trim();
     if ((tag === "em" || tag === "i") && trimmed) {
       return `*${trimmed}*`;
@@ -514,6 +775,11 @@ export async function extractXhtmlBlocks(input: {
       return;
     }
 
+    if (tag === "hr") {
+      blocks.push("---");
+      return;
+    }
+
     if (tag === "table") {
       const rowsMd: string[] = [];
       $(domEl as never)
@@ -523,7 +789,10 @@ export async function extractXhtmlBlocks(input: {
           $(tr)
             .children("td, th")
             .each((__, td) => {
-              const cellText = renderInline(td as unknown as DomNode).replace(/\s+/g, " ").trim();
+              const cellImages: Array<{ src: string; alt: string }> = [];
+              const cellText = renderInline(td as unknown as DomNode, cellImages)
+                .replace(/\s+/g, " ")
+                .trim();
               cells.push(cellText.replace(/\|/g, "\\|"));
             });
           if (cells.length > 0) {
@@ -560,21 +829,28 @@ export async function extractXhtmlBlocks(input: {
         return;
       }
 
-      const txt = renderInline(domEl).replace(/\s+/g, " ").trim();
-      if (!txt) return;
+      const inlineImages: Array<{ src: string; alt: string }> = [];
+      const txt = renderInline(domEl, inlineImages).replace(/\s+/g, " ").trim();
 
-      if (/^h[1-6]$/.test(tag)) {
-        const lvl = Math.min(4, Math.max(1, Number(tag.slice(1))));
-        if (!headingTitle) {
-          headingTitle = txt.replace(/[*`]/g, "");
+      if (txt) {
+        if (/^h[1-6]$/.test(tag)) {
+          const lvl = Math.min(4, Math.max(1, Number(tag.slice(1))));
+          if (!headingTitle) {
+            headingTitle = txt.replace(/[*`]/g, "");
+          }
+          blocks.push(`${"#".repeat(lvl)} ${txt}`);
+        } else if (tag === "li") {
+          blocks.push(`- ${txt}`);
+        } else if (tag === "blockquote") {
+          blocks.push(`> ${txt}`);
+        } else {
+          blocks.push(txt);
         }
-        blocks.push(`${"#".repeat(lvl)} ${txt}`);
-      } else if (tag === "li") {
-        blocks.push(`- ${txt}`);
-      } else if (tag === "blockquote") {
-        blocks.push(`> ${txt}`);
-      } else {
-        blocks.push(txt);
+      }
+
+      // Queue any inline <img> or <svg><image> AFTER the enclosing paragraph/heading
+      for (const im of inlineImages) {
+        queueImage(im.src, im.alt);
       }
       return;
     }
@@ -589,59 +865,156 @@ export async function extractXhtmlBlocks(input: {
     walk(child as unknown as DomNode);
   }
 
-  // Resolve queued images asynchronously with sharp validation
+  // First pass: load candidate buffers + hashes to detect standalone within-chapter repeated ornaments too
+  interface LoadedImageCandidate {
+    fullSrc: string;
+    rawImg: Buffer;
+    hash: string;
+    width: number;
+    height: number;
+  }
+
+  const loadedCandidates: Array<LoadedImageCandidate | null> = [];
+  const localHashCounts = new Map<string, number>();
+
+  for (const item of pendingImages) {
+    if (!input.zip) {
+      loadedCandidates.push(null);
+      continue;
+    }
+    const fullSrc = toPosixNorm(docDir, item.src);
+    const entry = findZipEntry(input.zip, fullSrc);
+    if (!entry) {
+      loadedCandidates.push(null);
+      continue;
+    }
+    const rawImg = await entry.async("nodebuffer");
+    const dims = await getImageDimensionsSafe(rawImg);
+    if (!dims || dims.width < MIN_IMAGE_DIM || dims.height < MIN_IMAGE_DIM) {
+      loadedCandidates.push(null);
+      continue;
+    }
+    const hash = createHash("sha256").update(rawImg).digest("hex");
+    localHashCounts.set(hash, (localHashCounts.get(hash) ?? 0) + 1);
+    loadedCandidates.push({
+      fullSrc,
+      rawImg,
+      hash,
+      width: dims.width,
+      height: dims.height,
+    });
+  }
+
+  // Resolve queued images cleanly (decoratives -> "---", real images -> WebP assets)
   const chIdx = input.chapterIndex ?? 1;
   for (let i = 0; i < pendingImages.length; i += 1) {
     const item = pendingImages[i]!;
-    let replacement = "";
-    if (input.zip) {
-      const fullSrc = toPosixNorm(docDir, item.src);
-      const entry = findZipEntry(input.zip, fullSrc);
-      if (entry) {
-        const rawImg = await entry.async("nodebuffer");
-        const converted = await convertToSafeWebp(rawImg, {
-          minDim: MIN_IMAGE_DIM,
-          maxWidth: 1400,
-        });
-        if (converted) {
-          imageCounter += 1;
-          if (input.extractImages) {
-            const fname = `ch_${String(chIdx).padStart(2, "0")}_img_${String(imageCounter).padStart(2, "0")}.webp`;
-            const rel = `assets/${fname}`;
-            assets.push({
-              filename: fname,
-              relPath: rel,
-              buffer: converted.buffer,
-              contentType: "image/webp",
-              sizeBytes: converted.buffer.byteLength,
-            });
-            const cap = item.alt ? ` — ${item.alt}` : "";
-            replacement = `![${item.alt || "Illustration"}](${rel})\n<!-- IMAGE: ${rel} (${converted.width}x${converted.height})${cap} -->`;
-          }
-        }
+    const loaded = loadedCandidates[i];
+    const token = `__IMAGE_PLACEHOLDER_${i}__`;
+    const idxInBlocks = blocks.indexOf(token);
+    if (idxInBlocks < 0) continue;
+
+    if (!loaded) {
+      blocks.splice(idxInBlocks, 1);
+      continue;
+    }
+
+    const isBookDecorative =
+      input.decorativeFilter?.hrefs.has(loaded.fullSrc) ||
+      input.decorativeFilter?.hashes.has(loaded.hash);
+    const localCount = localHashCounts.get(loaded.hash) ?? 1;
+    const isChapterDecorative = isLikelyDecorativeMetrics(
+      loaded.width,
+      loaded.height,
+      localCount,
+      `${loaded.fullSrc} ${item.alt}`
+    );
+
+    if (isBookDecorative || isChapterDecorative) {
+      blocks[idxInBlocks] = "---";
+      continue;
+    }
+
+    const converted = await convertToSafeWebp(loaded.rawImg, {
+      minDim: MIN_IMAGE_DIM,
+      maxWidth: 1400,
+    });
+    if (!converted) {
+      blocks.splice(idxInBlocks, 1);
+      continue;
+    }
+
+    imageCounter += 1;
+    if (input.extractImages) {
+      const fname = `ch_${String(chIdx).padStart(2, "0")}_img_${String(imageCounter).padStart(2, "0")}.webp`;
+      const rel = `assets/${fname}`;
+      assets.push({
+        filename: fname,
+        relPath: rel,
+        buffer: converted.buffer,
+        contentType: "image/webp",
+        sizeBytes: converted.buffer.byteLength,
+      });
+      const cap = item.alt ? ` — ${item.alt}` : "";
+      blocks[idxInBlocks] = `![${item.alt || "Illustration"}](${rel})\n<!-- IMAGE: ${rel} (${converted.width}x${converted.height})${cap} -->`;
+    } else {
+      blocks.splice(idxInBlocks, 1);
+    }
+  }
+
+  // Collapse adjacent duplicate horizontal rules or orphan rules immediately after headings
+  const cleanBlocks: string[] = [];
+  for (const rawBlock of blocks) {
+    const trimmed = rawBlock.trim();
+    if (!trimmed) continue;
+    if (trimmed === "---") {
+      const prev = cleanBlocks[cleanBlocks.length - 1];
+      if (!prev || prev === "---" || prev.startsWith("#")) {
+        continue;
       }
     }
-    const idxInBlocks = blocks.indexOf(`__IMAGE_PLACEHOLDER_${i}__`);
-    if (idxInBlocks >= 0) {
-      if (replacement) {
-        blocks[idxInBlocks] = replacement;
-      } else {
-        blocks.splice(idxInBlocks, 1);
-      }
-    }
+    cleanBlocks.push(rawBlock);
+  }
+  if (cleanBlocks[cleanBlocks.length - 1] === "---") {
+    cleanBlocks.pop();
   }
 
   return {
     headingTitle,
-    blocks: blocks.filter((b) => b.trim().length > 0),
+    blocks: cleanBlocks,
     assets,
     imageCount: imageCounter,
   };
 }
 
+function shouldSkipSpineEntry(input: {
+  href: string;
+  tocTitle: string;
+  headingTitle: string;
+  wordCount: number;
+  imageCount: number;
+  spinePos: number;
+}): boolean {
+  const looksLikeCoverPage =
+    input.wordCount < 15 &&
+    (/\bcover\b/i.test(`${input.href} ${input.tocTitle} ${input.headingTitle}`) ||
+      (input.spinePos === 0 && input.wordCount === 0 && input.imageCount <= 1));
+
+  const looksLikeAdStub =
+    input.wordCount < 15 &&
+    /(?:^|[_/-])(bob|ad|adcard|promo|backad|halftitle|ht)(?:[_.-]|$)/i.test(input.href);
+
+  return (
+    (input.wordCount < 15 && input.imageCount === 0) ||
+    looksLikeCoverPage ||
+    looksLikeAdStub
+  );
+}
+
 export async function inspectEpub(buffer: Buffer | Uint8Array): Promise<ParsedBookInspect> {
   const zip = await openValidatedEpubZip(buffer);
   const pkg = await parseEpubPackage(zip);
+  const decorativeFilter = await collectEpubDecorativeImages(zip, pkg.spineHrefs);
 
   let coverImage: ParsedBookInspect["coverImage"] = null;
   if (pkg.coverHref) {
@@ -678,19 +1051,23 @@ export async function inspectEpub(buffer: Buffer | Uint8Array): Promise<ParsedBo
       docHref: href,
       zip,
       extractImages: false,
+      decorativeFilter,
     });
 
     const text = extracted.blocks.join("\n\n");
     const wc = text.split(/\s+/).filter(Boolean).length;
     const tocTitle = pkg.tocMap.get(href) ?? "";
 
-    // Skip empty/tiny entries AND cover-image-only spine pages so Chapter 1 is really Chapter 1
-    const looksLikeCoverPage =
-      wc < 15 &&
-      (/\bcover\b/i.test(`${href} ${tocTitle} ${extracted.headingTitle}`) ||
-        (spinePos === 0 && wc === 0 && extracted.imageCount <= 1));
-
-    if ((wc < 15 && extracted.imageCount === 0) || looksLikeCoverPage) {
+    if (
+      shouldSkipSpineEntry({
+        href,
+        tocTitle,
+        headingTitle: extracted.headingTitle,
+        wordCount: wc,
+        imageCount: extracted.imageCount,
+        spinePos,
+      })
+    ) {
       continue;
     }
 
@@ -720,6 +1097,126 @@ export async function inspectEpub(buffer: Buffer | Uint8Array): Promise<ParsedBo
   };
 }
 
+export async function extractEpubDigest(
+  buffer: Buffer | Uint8Array
+): Promise<BookDigestResult> {
+  const zip = await openValidatedEpubZip(buffer);
+  const pkg = await parseEpubPackage(zip);
+  const decorativeFilter = await collectEpubDecorativeImages(zip, pkg.spineHrefs);
+
+  const rawChapters: Array<{
+    chapterIndex: number;
+    title: string;
+    wordCount: number;
+    imageCount: number;
+    headings: string[];
+    proseText: string;
+    suggestedSkip: boolean;
+    skipReason?: string;
+  }> = [];
+
+  let totalWords = 0;
+  let chIdx = 0;
+
+  for (let spinePos = 0; spinePos < pkg.spineHrefs.length; spinePos += 1) {
+    const href = pkg.spineHrefs[spinePos]!;
+    const entry = findZipEntry(zip, href);
+    if (!entry) continue;
+
+    const rawBytes = await entry.async("nodebuffer");
+    const extracted = await extractXhtmlBlocks({
+      xhtmlBytes: rawBytes,
+      docHref: href,
+      zip,
+      extractImages: false,
+      decorativeFilter,
+    });
+
+    const text = extracted.blocks.join("\n\n");
+    const wc = text.split(/\s+/).filter(Boolean).length;
+    const tocTitle = pkg.tocMap.get(href) ?? "";
+
+    if (
+      shouldSkipSpineEntry({
+        href,
+        tocTitle,
+        headingTitle: extracted.headingTitle,
+        wordCount: wc,
+        imageCount: extracted.imageCount,
+        spinePos,
+      })
+    ) {
+      continue;
+    }
+
+    chIdx += 1;
+    totalWords += wc;
+    const title = tocTitle || extracted.headingTitle || `Chapter ${chIdx}`;
+    const headings = extracted.blocks
+      .filter((b) => /^#{1,3}\s+/.test(b))
+      .map((b) => b.replace(/^#+\s+/, "").trim())
+      .slice(0, 8);
+    const proseOnly = extracted.blocks
+      .filter((b) => !b.startsWith("```") && b !== "---" && !b.startsWith("!["))
+      .join("\n\n")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    const skipReason = isLikelySkippableTitle(title, wc);
+
+    rawChapters.push({
+      chapterIndex: chIdx,
+      title,
+      wordCount: wc,
+      imageCount: extracted.imageCount,
+      headings,
+      proseText: proseOnly,
+      suggestedSkip: Boolean(skipReason),
+      ...(skipReason ? { skipReason } : {}),
+    });
+  }
+
+  const excerptBudget = Math.max(
+    240,
+    Math.min(2000, Math.floor(46000 / Math.max(1, rawChapters.length)))
+  );
+
+  const sampleCorpusParts: string[] = [];
+  const chapters: BookDigestChapter[] = rawChapters.map((c) => {
+    if (c.proseText && !c.suggestedSkip) {
+      sampleCorpusParts.push(c.proseText.slice(0, 8000));
+    }
+    return {
+      chapterIndex: c.chapterIndex,
+      title: c.title,
+      wordCount: c.wordCount,
+      imageCount: c.imageCount,
+      suggestedSkip: c.suggestedSkip,
+      ...(c.skipReason ? { skipReason: c.skipReason } : {}),
+      headings: c.headings,
+      excerpt: c.proseText.slice(0, excerptBudget),
+    };
+  });
+
+  const corpusText =
+    sampleCorpusParts.length > 0
+      ? sampleCorpusParts.join("\n\n")
+      : rawChapters.map((c) => c.proseText.slice(0, 4000)).join("\n\n");
+
+  const candidateTerms = extractCandidateTerms(corpusText, [], 35);
+
+  return {
+    title: pkg.title,
+    author: pkg.author,
+    description: pkg.description,
+    format: "epub",
+    totalChapters: chapters.length,
+    totalWords,
+    chapters,
+    candidateTerms,
+  };
+}
+
 export async function extractEpubChapter(input: {
   buffer: Buffer | Uint8Array;
   locator: string;
@@ -731,6 +1228,14 @@ export async function extractEpubChapter(input: {
   if (!entry) {
     throw new UploadError(`Chapter file missing in EPUB: ${input.locator}`);
   }
+  let decorativeFilter: DecorativeImageFilter | undefined;
+  try {
+    const pkg = await parseEpubPackage(zip);
+    decorativeFilter = await collectEpubDecorativeImages(zip, pkg.spineHrefs);
+  } catch {
+    decorativeFilter = undefined;
+  }
+
   const rawBytes = await entry.async("nodebuffer");
   const res = await extractXhtmlBlocks({
     xhtmlBytes: rawBytes,
@@ -738,6 +1243,7 @@ export async function extractEpubChapter(input: {
     zip,
     extractImages: input.extractImages ?? true,
     chapterIndex: input.chapterIndex,
+    decorativeFilter,
   });
   return {
     headingTitle: res.headingTitle,

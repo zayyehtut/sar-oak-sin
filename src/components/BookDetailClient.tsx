@@ -15,14 +15,21 @@ import {
   Download,
   FileMinus,
   Layers,
+  MessageSquareText,
   Plus,
+  Save,
   Search,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { BookCover } from "@/components/BookCover";
 import { GeminiPromptAction } from "@/components/GeminiPromptAction";
 import type { ChapterSummary } from "@/db/repository";
-import type { GlossaryTermRow } from "@/db/schema";
+import type {
+  GlossaryTermKind,
+  GlossaryTermRow,
+  ReaderNoteRow,
+} from "@/db/schema";
 import { useUiLang } from "@/lib/i18n";
 import type { BookCardSummary } from "@/lib/services/books";
 
@@ -30,49 +37,112 @@ export interface BookDetailClientProps {
   initialBook: BookCardSummary;
   initialChapters: ChapterSummary[];
   initialGlossary: GlossaryTermRow[];
+  initialReaderNotes: ReaderNoteRow[];
   connectorName: string;
+}
+
+type GlossaryViewItem = {
+  en: string;
+  my: string;
+  kind: GlossaryTermKind;
+  notes: string;
+  firstChapter: number | null;
+};
+
+function mapGlossaryRows(rows: GlossaryTermRow[]): GlossaryViewItem[] {
+  return rows.map((g) => ({
+    en: g.enTerm,
+    my: g.myTerm,
+    kind: g.kind,
+    notes: g.notes,
+    firstChapter: g.firstChapter,
+  }));
 }
 
 export function BookDetailClient({
   initialBook,
   initialChapters,
   initialGlossary,
+  initialReaderNotes,
   connectorName,
 }: BookDetailClientProps) {
   const router = useRouter();
   const { lang, t } = useUiLang();
 
-  const [book, setBook] = useState<BookCardSummary>(initialBook);
-  const [chapters] = useState<ChapterSummary[]>(initialChapters);
-  const [glossary, setGlossary] = useState<
-    Array<{ en: string; my: string; notes: string; firstChapter: number | null }>
-  >(
-    initialGlossary.map((g) => ({
-      en: g.enTerm,
-      my: g.myTerm,
-      notes: g.notes,
-      firstChapter: g.firstChapter,
-    }))
+  const [bookOverride, setBookOverride] = useState<{
+    base: BookCardSummary;
+    value: BookCardSummary;
+  } | null>(null);
+  const [glossaryOverride, setGlossaryOverride] = useState<{
+    base: GlossaryTermRow[];
+    value: GlossaryViewItem[];
+  } | null>(null);
+  const [notesOverride, setNotesOverride] = useState<{
+    base: ReaderNoteRow[];
+    value: ReaderNoteRow[];
+  } | null>(null);
+
+  const book =
+    bookOverride && bookOverride.base === initialBook
+      ? bookOverride.value
+      : initialBook;
+  const chapters = initialChapters;
+  const glossary = useMemo(
+    () =>
+      glossaryOverride && glossaryOverride.base === initialGlossary
+        ? glossaryOverride.value
+        : mapGlossaryRows(initialGlossary),
+    [glossaryOverride, initialGlossary]
+  );
+  const notes = useMemo(
+    () =>
+      notesOverride && notesOverride.base === initialReaderNotes
+        ? notesOverride.value
+        : initialReaderNotes,
+    [notesOverride, initialReaderNotes]
   );
 
-  const [tab, setTab] = useState<"chapters" | "glossary" | "manage">("chapters");
+  const [tab, setTab] = useState<"chapters" | "glossary" | "notes" | "manage">(
+    "chapters"
+  );
   const [expandedRecaps, setExpandedRecaps] = useState<Record<number, boolean>>({});
   const [glossarySearch, setGlossarySearch] = useState("");
   const [newEn, setNewEn] = useState("");
   const [newMy, setNewMy] = useState("");
+  const [newKind, setNewKind] = useState<GlossaryTermKind>("concept");
   const [newNotes, setNewNotes] = useState("");
   const [glossaryBusy, setGlossaryBusy] = useState(false);
+
+  const [summaryEdited, setSummaryEdited] = useState<{
+    base: string | null;
+    value: string;
+  } | null>(null);
+  const [styleGuideEdited, setStyleGuideEdited] = useState<{
+    base: string | null;
+    value: string;
+  } | null>(null);
+  const summaryDraft =
+    summaryEdited && summaryEdited.base === book.bookSummaryMy
+      ? summaryEdited.value
+      : (book.bookSummaryMy ?? "");
+  const styleGuideDraft =
+    styleGuideEdited && styleGuideEdited.base === book.styleGuideMy
+      ? styleGuideEdited.value
+      : (book.styleGuideMy ?? "");
+  const [blueprintBusy, setBlueprintBusy] = useState(false);
+  const [blueprintMsg, setBlueprintMsg] = useState<string | null>(null);
+  const [noteBusyId, setNoteBusyId] = useState<string | null>(null);
 
   const [manageBusy, setManageBusy] = useState<string | null>(null);
   const [manageMsg, setManageMsg] = useState<string | null>(null);
   const [manageErr, setManageErr] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const primaryChapter = useMemo(() => {
-    if (book.lastReadChapter > 0) return book.lastReadChapter;
-    const firstReady = chapters.find((c) => c.status === "ready" || c.status === "read");
-    return firstReady?.chapterIndex ?? chapters[0]?.chapterIndex ?? 1;
-  }, [book.lastReadChapter, chapters]);
+  const primaryChapter = book.continueChapter ?? 1;
+  const openNotesCount = useMemo(
+    () => notes.filter((n) => n.status === "open").length,
+    [notes]
+  );
 
   const filteredGlossary = useMemo(() => {
     const q = glossarySearch.trim().toLowerCase();
@@ -81,12 +151,16 @@ export function BookDetailClient({
       (g) =>
         g.en.toLowerCase().includes(q) ||
         g.my.toLowerCase().includes(q) ||
+        g.kind.toLowerCase().includes(q) ||
         g.notes.toLowerCase().includes(q)
     );
   }, [glossary, glossarySearch]);
 
   function chapterPromptFor(chapterIndex: number): string {
-    return `Start translating "${book.title}" (book_id: ${book.bookId}) from chapter ${chapterIndex} into Burmese using the ${connectorName} tool.`;
+    const handle = connectorName.startsWith("@")
+      ? connectorName
+      : `@${connectorName}`;
+    return `${handle} "${book.displayTitle}" (book_id: ${book.bookId}) ရဲ့ အခန်း ${chapterIndex} ကို မြန်မာဘာသာပြန်ပေးပါ။`;
   }
 
   function statusBadge(status: string) {
@@ -133,14 +207,19 @@ export function BookDetailClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "upsert",
-          terms: [{ en: newEn.trim(), my: newMy.trim(), notes: newNotes.trim() }],
+          terms: [
+            {
+              en: newEn.trim(),
+              my: newMy.trim(),
+              kind: newKind,
+              notes: newNotes.trim(),
+            },
+          ],
         }),
       });
-      const data = (await res.json()) as {
-        terms?: Array<{ en: string; my: string; notes: string; firstChapter: number | null }>;
-      };
+      const data = (await res.json()) as { terms?: GlossaryViewItem[] };
       if (res.ok && data.terms) {
-        setGlossary(data.terms);
+        setGlossaryOverride({ base: initialGlossary, value: data.terms });
         setNewEn("");
         setNewMy("");
         setNewNotes("");
@@ -161,14 +240,82 @@ export function BookDetailClient({
           terms: [{ en }],
         }),
       });
-      const data = (await res.json()) as {
-        terms?: Array<{ en: string; my: string; notes: string; firstChapter: number | null }>;
-      };
+      const data = (await res.json()) as { terms?: GlossaryViewItem[] };
       if (res.ok && data.terms) {
-        setGlossary(data.terms);
+        setGlossaryOverride({ base: initialGlossary, value: data.terms });
       }
     } finally {
       setGlossaryBusy(false);
+    }
+  }
+
+  async function handleSaveBlueprint(e: React.FormEvent) {
+    e.preventDefault();
+    setBlueprintBusy(true);
+    setBlueprintMsg(null);
+    try {
+      const res = await fetch(`/api/books/${book.bookId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bookSummaryMy: summaryDraft.trim() || null,
+          styleGuideMy: styleGuideDraft.trim() || null,
+        }),
+      });
+      const data = (await res.json()) as { book?: BookCardSummary };
+      if (res.ok && data.book) {
+        setBookOverride({ base: initialBook, value: data.book });
+        setSummaryEdited(null);
+        setStyleGuideEdited(null);
+        setBlueprintMsg(
+          lang === "my"
+            ? "စာအုပ်အနှစ်ချုပ်နှင့် ဘာသာပြန် Style ကို သိမ်းပြီးပါပြီ။"
+            : "Saved book summary & style guide."
+        );
+        router.refresh();
+      }
+    } finally {
+      setBlueprintBusy(false);
+    }
+  }
+
+  async function handleToggleNoteStatus(note: ReaderNoteRow) {
+    const nextStatus = note.status === "open" ? "applied" : "open";
+    setNoteBusyId(note.id);
+    try {
+      const res = await fetch(`/api/books/${book.bookId}/notes/${note.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const data = (await res.json()) as { note?: ReaderNoteRow };
+      if (res.ok && data.note) {
+        setNotesOverride({
+          base: initialReaderNotes,
+          value: notes.map((n) => (n.id === note.id ? data.note! : n)),
+        });
+        router.refresh();
+      }
+    } finally {
+      setNoteBusyId(null);
+    }
+  }
+
+  async function handleDeleteNote(noteId: string) {
+    setNoteBusyId(noteId);
+    try {
+      const res = await fetch(`/api/books/${book.bookId}/notes/${noteId}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setNotesOverride({
+          base: initialReaderNotes,
+          value: notes.filter((n) => n.id !== noteId),
+        });
+        router.refresh();
+      }
+    } finally {
+      setNoteBusyId(null);
     }
   }
 
@@ -182,7 +329,10 @@ export function BookDetailClient({
       if (!res.ok) {
         setManageErr(data.detail ?? "Archive failed");
       } else {
-        setBook((prev) => ({ ...prev, status: "archived", hasRawSource: false, sourceSizeBytes: 0 }));
+        setBookOverride({
+          base: initialBook,
+          value: { ...book, status: "archived", hasRawSource: false, sourceSizeBytes: 0 },
+        });
         setManageMsg(
           lang === "my"
             ? "စာအုပ်ကို သိမ်းဆည်းပြီးပါပြီ (မူရင်းဖိုင်ကိုပါ ရှင်းလင်းပြီး)။"
@@ -208,7 +358,10 @@ export function BookDetailClient({
         setManageErr(data.detail ?? "Failed to release raw file");
       } else {
         const mb = ((data.releasedBytes ?? 0) / (1024 * 1024)).toFixed(2);
-        setBook((prev) => ({ ...prev, hasRawSource: false, sourceSizeBytes: 0 }));
+        setBookOverride({
+          base: initialBook,
+          value: { ...book, hasRawSource: false, sourceSizeBytes: 0 },
+        });
         setManageMsg(
           lang === "my"
             ? `မူရင်းဖိုင် (${mb} MB) ကို ဖယ်ရှားပြီးပါပြီ။ ဘာသာပြန်ပြီးသား အခန်းများ ဆက်ရှိနေပါမည်။`
@@ -285,6 +438,35 @@ export function BookDetailClient({
                   <span className="rounded-full border border-[var(--shelf-border)] bg-[var(--paper-muted)]/60 px-2.5 py-0.5 text-[11px] font-medium text-[var(--muted)]">
                     {book.register === "modern" ? "ခေတ်ပေါ်စကားပြေ" : "စာပေဟန်"}
                   </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      book.setupCompleted
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                    }`}
+                  >
+                    {book.setupCompleted
+                      ? lang === "my"
+                        ? "Setup ပြီး"
+                        : "Setup Ready"
+                      : lang === "my"
+                        ? "Setup လိုသေး"
+                        : "Needs Setup"}
+                  </span>
+                  {openNotesCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setTab("notes")}
+                      className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-500/25"
+                    >
+                      <MessageSquareText className="h-3 w-3" />
+                      <span>
+                        {lang === "my"
+                          ? `မှတ်ချက် ${openNotesCount} ခု`
+                          : `${openNotesCount} open notes`}
+                      </span>
+                    </button>
+                  ) : null}
                   {book.status === "archived" ? (
                     <span className="rounded-full bg-[var(--paper-muted)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--muted)]">
                       {t.archivedTab}
@@ -305,7 +487,19 @@ export function BookDetailClient({
                 ) : null}
               </div>
 
-              {book.description ? (
+              {book.bookSummaryMy ? (
+                <div className="rounded-2xl border border-[var(--shelf-border)] bg-[var(--paper-bg)]/80 p-3.5 text-left text-xs sm:text-sm leading-relaxed text-[var(--ink)] space-y-1">
+                  <p className="text-[11px] font-bold text-[var(--accent-strong)] flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>
+                      {lang === "my"
+                        ? "စာအုပ်တစ်အုပ်လုံး အနှစ်ချုပ် (Setup Blueprint)"
+                        : "Book Translation Blueprint"}
+                    </span>
+                  </p>
+                  <p className="whitespace-pre-line">{book.bookSummaryMy}</p>
+                </div>
+              ) : book.description ? (
                 <p className="text-sm leading-relaxed text-[var(--muted)] line-clamp-3">
                   {book.description}
                 </p>
@@ -345,9 +539,13 @@ export function BookDetailClient({
                   <GeminiPromptAction
                     prompt={book.copyPrompt}
                     label={
-                      book.readyChapters > 0
-                        ? t.copyGeminiPrompt
-                        : t.startTranslationPrompt
+                      !book.setupCompleted
+                        ? lang === "my"
+                          ? "Setup စတင်ရန် Prompt"
+                          : "Copy Setup Prompt"
+                        : book.readyChapters > 0
+                          ? t.copyGeminiPrompt
+                          : t.startTranslationPrompt
                     }
                     className="justify-center sm:justify-start"
                   />
@@ -368,7 +566,7 @@ export function BookDetailClient({
         </section>
 
         {/* Sub-navigation Tabs */}
-        <nav className="inline-flex rounded-2xl border border-[var(--shelf-border)] bg-[var(--card-bg)] p-1">
+        <nav className="inline-flex flex-wrap rounded-2xl border border-[var(--shelf-border)] bg-[var(--card-bg)] p-1">
           <button
             type="button"
             onClick={() => setTab("chapters")}
@@ -395,6 +593,31 @@ export function BookDetailClient({
             <span>
               {t.glossaryTab} ({glossary.length})
             </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("notes")}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition ${
+              tab === "notes"
+                ? "bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xs"
+                : "text-[var(--muted)] hover:text-[var(--ink)]"
+            }`}
+          >
+            <MessageSquareText className="h-3.5 w-3.5" />
+            <span>
+              {lang === "my" ? "မှတ်ချက်များ" : "Notes"} ({notes.length})
+            </span>
+            {openNotesCount > 0 ? (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                  tab === "notes"
+                    ? "bg-white/20 text-white"
+                    : "bg-amber-500/20 text-amber-800 dark:text-amber-300"
+                }`}
+              >
+                {openNotesCount}
+              </span>
+            ) : null}
           </button>
           <button
             type="button"
@@ -504,9 +727,84 @@ export function BookDetailClient({
           </section>
         ) : null}
 
-        {/* TAB 2: Glossary */}
+        {/* TAB 2: Glossary & Book Style Blueprint */}
         {tab === "glossary" ? (
           <section className="space-y-5">
+            <form
+              onSubmit={handleSaveBlueprint}
+              className="rounded-3xl border border-[var(--shelf-border)] bg-[var(--card-bg)] p-5 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-[var(--ink)] flex items-center gap-1.5">
+                  <Sparkles className="h-4 w-4 text-[var(--accent)]" />
+                  <span>
+                    {lang === "my"
+                      ? "စာအုပ်တစ်အုပ်လုံး ဘာသာပြန် Style & အနှစ်ချုပ်"
+                      : "Book Summary & Translation Style Guide"}
+                  </span>
+                </h2>
+                <button
+                  type="submit"
+                  disabled={blueprintBusy}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-contrast)] hover:bg-[var(--accent-strong)] disabled:opacity-60"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  <span>{lang === "my" ? "သိမ်းမည်" : "Save"}</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-[var(--muted)]">
+                    {lang === "my" ? "စာအုပ်အနှစ်ချုပ်" : "Book Summary (Burmese)"}
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={summaryDraft}
+                    onChange={(e) =>
+                      setSummaryEdited({
+                        base: book.bookSummaryMy,
+                        value: e.target.value,
+                      })
+                    }
+                    placeholder={
+                      lang === "my"
+                        ? "Setup stage တွင် Gemini ဖတ်ရှုပြီး ရေးသားပေးမည် (သို့) ကိုယ်တိုင်ပြင်နိုင်သည်"
+                        : "Generated by Gemini during whole-book setup or edit manually..."
+                    }
+                    className="w-full rounded-xl border border-[var(--shelf-border)] bg-[var(--paper-bg)] p-3 text-xs sm:text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-[var(--muted)]">
+                    {lang === "my"
+                      ? "ဘာသာပြန် လေသံ & Style စည်းမျဉ်း"
+                      : "Translation Style Guide"}
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={styleGuideDraft}
+                    onChange={(e) =>
+                      setStyleGuideEdited({
+                        base: book.styleGuideMy,
+                        value: e.target.value,
+                      })
+                    }
+                    placeholder={
+                      lang === "my"
+                        ? "ဥပမာ - လေသံနွေးနွေးနဲ့ စကားပြေပီပြင်အောင် ဘာသာပြန်ရန်..."
+                        : "Voice, tone, recurring phrasing preferences for upcoming chapters..."
+                    }
+                    className="w-full rounded-xl border border-[var(--shelf-border)] bg-[var(--paper-bg)] p-3 text-xs sm:text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              </div>
+              {blueprintMsg ? (
+                <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                  {blueprintMsg}
+                </p>
+              ) : null}
+            </form>
+
             <form
               onSubmit={handleGlossaryUpsert}
               className="rounded-3xl border border-[var(--shelf-border)] bg-[var(--card-bg)] p-5 space-y-3"
@@ -516,13 +814,13 @@ export function BookDetailClient({
                   ? "ဝေါဟာရအသစ် ထည့်သွင်း / ပြင်ဆင်ရန်"
                   : "Add or Update Locked Glossary Term"}
               </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                 <input
                   type="text"
                   required
                   value={newEn}
                   onChange={(e) => setNewEn(e.target.value)}
-                  placeholder="English term (e.g. Neural Network)"
+                  placeholder="English term (e.g. Scarcity Loop)"
                   className="rounded-xl border border-[var(--shelf-border)] bg-[var(--paper-bg)] px-3.5 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                 />
                 <input
@@ -533,6 +831,17 @@ export function BookDetailClient({
                   placeholder="မြန်မာဘာသာပြန်"
                   className="rounded-xl border border-[var(--shelf-border)] bg-[var(--paper-bg)] px-3.5 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                 />
+                <select
+                  value={newKind}
+                  onChange={(e) => setNewKind(e.target.value as GlossaryTermKind)}
+                  aria-label="Glossary term kind"
+                  className="rounded-xl border border-[var(--shelf-border)] bg-[var(--paper-bg)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                >
+                  <option value="concept">concept (Concept)</option>
+                  <option value="person">person (Person)</option>
+                  <option value="place">place (Place)</option>
+                  <option value="other">other (Other)</option>
+                </select>
                 <div className="flex gap-2">
                   <input
                     type="text"
@@ -571,8 +880,8 @@ export function BookDetailClient({
             {filteredGlossary.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-[var(--shelf-border)] bg-[var(--card-bg)]/60 p-8 text-center text-sm text-[var(--muted)]">
                 {lang === "my"
-                  ? "သိမ်းဆည်းထားသော ဝေါဟာရ မရှိသေးပါ။ Gemini ဘာသာပြန်သည့်အခါ အလိုအလျောက် စုစည်းပေးပါလိမ့်မည်။"
-                  : "No glossary terms yet. Terms added by Gemini during translation appear here automatically."}
+                  ? "သိမ်းဆည်းထားသော ဝေါဟာရ မရှိသေးပါ။ Gemini Setup နှင့် ဘာသာပြန်သည့်အခါ အလိုအလျောက် စုစည်းပေးပါလိမ့်မည်။"
+                  : "No glossary terms yet. Terms added by Gemini during setup & translation appear here automatically."}
               </div>
             ) : (
               <div className="divide-y divide-[var(--shelf-border)] rounded-3xl border border-[var(--shelf-border)] bg-[var(--card-bg)] overflow-hidden">
@@ -582,13 +891,16 @@ export function BookDetailClient({
                     className="flex items-start justify-between gap-4 p-4 sm:px-6"
                   >
                     <div className="space-y-1">
-                      <div className="flex flex-wrap items-baseline gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold text-sm text-[var(--ink)]">
                           {g.en}
                         </span>
                         <span className="text-[var(--muted)]">→</span>
                         <span className="font-semibold text-sm text-[var(--accent-strong)]">
                           {g.my}
+                        </span>
+                        <span className="rounded-full bg-[var(--paper-muted)] px-2 py-0.5 text-[10px] font-semibold text-[var(--muted)]">
+                          {g.kind}
                         </span>
                       </div>
                       {g.notes ? (
@@ -611,7 +923,105 @@ export function BookDetailClient({
           </section>
         ) : null}
 
-        {/* TAB 3: Manage Book */}
+        {/* TAB 3: Reader Highlight Comments */}
+        {tab === "notes" ? (
+          <section className="space-y-4">
+            {openNotesCount > 0 && book.copyPrompt ? (
+              <div className="rounded-3xl border border-[var(--accent)]/30 bg-[var(--accent-soft)]/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-xs sm:text-sm font-medium text-[var(--ink)]">
+                  {lang === "my"
+                    ? `စာဖတ်သူမှတ်ချက် ${openNotesCount} ခု စောင့်ဆိုင်းနေပါတယ်။ Gemini ကို ညှိခိုင်းဖို့ Prompt ကူးယူနိုင်ပါတယ်။`
+                    : `${openNotesCount} open feedback note(s) waiting for Gemini.`}
+                </p>
+                <GeminiPromptAction prompt={book.copyPrompt} compact />
+              </div>
+            ) : null}
+
+            {notes.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[var(--shelf-border)] bg-[var(--card-bg)]/60 p-8 text-center text-sm text-[var(--muted)]">
+                {lang === "my"
+                  ? "စာဖတ်နေရင်း စာကြောင်းကို highlight ဆွဲပြီး မှတ်ချက်ပေးထားတာ မရှိသေးပါ။"
+                  : "No reader highlight comments yet. Highlight text while reading to add feedback for Gemini."}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {notes.map((n) => (
+                  <div
+                    key={n.id}
+                    className="rounded-2xl border border-[var(--shelf-border)] bg-[var(--card-bg)] p-4 sm:p-5 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          href={`/read/${book.bookId}/${n.chapterIndex}`}
+                          className="rounded-full bg-[var(--paper-muted)] px-2.5 py-0.5 text-xs font-bold text-[var(--ink)] hover:text-[var(--accent)]"
+                        >
+                          Ch. {n.chapterIndex}
+                        </Link>
+                        <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-strong)]">
+                          {n.noteType}
+                        </span>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            n.status === "applied"
+                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                              : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                          }`}
+                        >
+                          {n.status === "applied"
+                            ? lang === "my"
+                              ? "ပြင်ပြီး"
+                              : "Applied"
+                            : lang === "my"
+                              ? "စောင့်ဆိုင်း"
+                              : "Open"}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={noteBusyId === n.id}
+                          onClick={() => handleToggleNoteStatus(n)}
+                          className="rounded-xl border border-[var(--shelf-border)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-muted)] disabled:opacity-50"
+                        >
+                          {n.status === "open"
+                            ? lang === "my"
+                              ? "ပြီးကြောင်းမှတ်"
+                              : "Mark Applied"
+                            : lang === "my"
+                              ? "ပြန်ဖွင့်"
+                              : "Reopen"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={noteBusyId === n.id}
+                          onClick={() => handleDeleteNote(n.id)}
+                          aria-label="Delete note"
+                          className="rounded-xl p-1.5 text-[var(--muted)] hover:bg-red-500/10 hover:text-red-600 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="text-xs italic text-[var(--muted)] border-l-2 border-[var(--shelf-border)] pl-3">
+                      “{n.selectedText}”
+                    </p>
+                    <p className="text-sm font-medium text-[var(--ink)]">{n.comment}</p>
+                    {n.resolutionNote ? (
+                      <p className="text-xs text-emerald-700 dark:text-emerald-300">
+                        ✓ {n.resolutionNote}
+                      </p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        ) : null}
+
+        {/* TAB 4: Manage Book */}
         {tab === "manage" ? (
           <section className="space-y-4 rounded-3xl border border-[var(--shelf-border)] bg-[var(--card-bg)] p-6">
             {manageMsg ? (

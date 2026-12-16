@@ -1,3 +1,4 @@
+import { extractAssetFilename, rebindChunkImages } from "../epub/chunker";
 import {
   cleanBurmeseMarkdown,
   type BookRegisterMode,
@@ -5,8 +6,6 @@ import {
   type GlossaryEntry,
   type QaIssue,
 } from "./cleaner";
-
-const IMAGE_FILENAME_RE = /(?:^|[/(])(ch_\d+_img_\d+\.(?:png|webp))(?=[)\s"']|$)/gi;
 
 export interface FluencyGateEvaluation {
   cleanedText: string;
@@ -34,24 +33,28 @@ export function extractProseOnlyText(markdown: string): string {
       !s ||
       s.startsWith("#") ||
       s.startsWith("![") ||
+      /^\[\[IMG:/i.test(s) ||
       s.startsWith("|") ||
       s.startsWith("<!--")
     ) {
       continue;
     }
-    kept.push(s.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"));
+    kept.push(
+      s
+        .replace(/\[\[\s*IMG\s*:\s*\d+(?:\s*\|\s*[^\]]*)?\s*\]\]/gi, "")
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    );
   }
   return kept.join(" ");
 }
 
 export function extractRequiredImageFilenames(markdown: string): string[] {
   const found = new Set<string>();
-  const linkRe = /!\[[^\]]*\]\(([^)]+)\)/g;
+  const linkRe = /!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
   for (const m of markdown.matchAll(linkRe)) {
     const target = m[1]?.trim() ?? "";
-    for (const imgMatch of target.matchAll(IMAGE_FILENAME_RE)) {
-      if (imgMatch[1]) found.add(imgMatch[1]);
-    }
+    const fname = extractAssetFilename(target);
+    if (fname) found.add(fname);
   }
   return [...found];
 }
@@ -67,7 +70,10 @@ export function evaluateChunkFluency(input: {
   const minRatio = input.minMyanmarCharsPerSourceWord ?? 6.0;
   const passThreshold = input.passScoreThreshold ?? 90;
 
-  const base = cleanBurmeseMarkdown(input.burmeseMd, {
+  // Automatically rebind [[IMG:N]] tokens & normalize asset paths before checking
+  const reboundMd = rebindChunkImages(input.burmeseMd, input.sourceMd);
+
+  const base = cleanBurmeseMarkdown(reboundMd, {
     register: input.register,
     glossaryEntries: input.glossaryEntries,
     sourceText: input.sourceMd,
@@ -82,7 +88,7 @@ export function evaluateChunkFluency(input: {
     hardFails.push(issue);
   }
 
-  // 2. Close dropped diagram link bypass (every source image must survive in burmeseMd)
+  // 2. Close dropped diagram link bypass (every real source image must survive in burmeseMd)
   const expectedImages = extractRequiredImageFilenames(input.sourceMd);
   const actualImages = new Set(extractRequiredImageFilenames(base.cleanedText));
   const missingImages = expectedImages.filter((fname) => !actualImages.has(fname));
@@ -90,13 +96,13 @@ export function evaluateChunkFluency(input: {
     hardFails.push({
       rule: "IMG.missing",
       line: 0,
-      detail: `Missing required diagram link(s): ${missingImages
+      detail: `Missing required diagram marker(s)/link(s): ${missingImages
         .map((f) => `assets/${f}`)
         .join(", ")}`,
     });
   }
 
-  // 3. Close anti-summarization completeness bypass (2-word Burmese summary of 800w chunk)
+  // 3. Close anti-summarization completeness bypass
   const sourceProse = extractProseOnlyText(input.sourceMd);
   const sourceProseWords = sourceProse.split(/\s+/).filter(Boolean).length;
   if (sourceProseWords >= 120) {
@@ -112,7 +118,7 @@ export function evaluateChunkFluency(input: {
     }
   }
 
-  // 4. Close glossary omission bypass
+  // 4. Close glossary omission bypass (strictly enforced for 'concept' terms; 'person'/'place'/'other' remain soft warnings)
   if (base.activeGlossaryMissing.length > 0) {
     const penalty = Math.min(30, base.activeGlossaryMissing.length * 10);
     score = Math.max(0, score - penalty);

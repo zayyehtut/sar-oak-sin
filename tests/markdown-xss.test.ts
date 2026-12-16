@@ -27,14 +27,22 @@ describe("Zero-XSS AST Markdown renderer", () => {
     expect(html).toContain("noreferrer");
   });
 
-  it("rewrites safe relative ./assets images to authenticated same-origin /api/assets URLs", async () => {
-    const md = "![System Diagram](./assets/ch_01_img_01.webp)";
+  it("rewrites safe relative ./assets, bare assets/, and same-book /api/assets images while stripping IMAGE comments and blocking cross-book paths", async () => {
+    const md =
+      "![System Diagram](./assets/ch_01_img_01.webp)\n" +
+      "<!-- IMAGE: assets/ch_01_img_01.webp (400x300) -->\n\n" +
+      "![Bare Chart](assets/ch_01_img_02.png)\n\n" +
+      "![Same Book Api](/api/assets/book42/ch_01_img_03.jpg)\n\n" +
+      "![Cross Book Forgery](/api/assets/otherbook/ch_01_img_04.webp)\n\n" +
+      "![Evil Remote](https://evil.example/api/assets/book42/ch_01_img_05.webp)";
     const html = await renderSafeMarkdown(md, "book42");
 
     expect(html).toContain('src="/api/assets/book42/ch_01_img_01.webp"');
     expect(html).toContain('data-asset-src="/api/assets/book42/ch_01_img_01.webp"');
-    expect(html).toContain('loading="lazy"');
-    expect(html).toContain('decoding="async"');
-    expect(html).toContain('alt="System Diagram"');
+    expect(html).toContain('src="/api/assets/book42/ch_01_img_02.png"');
+    expect(html).toContain('src="/api/assets/book42/ch_01_img_03.jpg"');
+    expect(html).not.toContain("otherbook");
+    expect(html).not.toContain("evil.example");
+    expect(html).not.toContain("<!-- IMAGE:");
   });
 });

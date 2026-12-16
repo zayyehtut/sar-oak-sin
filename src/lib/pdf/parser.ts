@@ -1,4 +1,18 @@
+import { createHash } from "node:crypto";
 import sharp from "sharp";
+import { extractCandidateTerms } from "@/lib/burmese/cleaner";
+import { UploadError } from "@/lib/errors";
+import {
+  chooseCoverPalette,
+  cleanMetadataText,
+  isLikelySkippableTitle,
+  type BookDigestChapter,
+  type BookDigestResult,
+  type ExtractedChapterAsset,
+  type ExtractedChapterContent,
+  type ParsedBookInspect,
+  type ParsedChapterMeta,
+} from "@/lib/epub/parser";
 import {
   extractImages,
   extractOutline,
@@ -8,13 +22,6 @@ import {
   inspectPages,
   type OutlineItem,
 } from "unpdf";
-import { UploadError } from "@/lib/errors";
-import {
-  chooseCoverPalette,
-  type ExtractedChapterContent,
-  type ParsedBookInspect,
-  type ParsedChapterMeta,
-} from "@/lib/epub/parser";
 
 const DEFAULT_PAGES_PER_SECTION = 12;
 
@@ -145,9 +152,11 @@ export async function inspectPdf(
     }
 
     const title =
-      meta.info?.Title?.trim() || fallbackTitle.replace(/\.pdf$/i, "") || "Untitled PDF";
-    const author = meta.info?.Author?.trim() || "";
-    const description = meta.info?.Subject?.trim() || "";
+      cleanMetadataText(meta.info?.Title) ||
+      cleanMetadataText(fallbackTitle.replace(/\.pdf$/i, "")) ||
+      "Untitled PDF";
+    const author = cleanMetadataText(meta.info?.Author) || "";
+    const description = cleanMetadataText(meta.info?.Subject) || "";
 
     // Try extracting cover image from page 1 if it looks like a cover graphic
     let coverImage: ParsedBookInspect["coverImage"] = null;
@@ -200,6 +209,101 @@ export async function inspectPdf(
   }
 }
 
+export async function extractPdfDigest(
+  buffer: Buffer | Uint8Array,
+  fallbackTitle = "Untitled PDF"
+): Promise<BookDigestResult> {
+  const pdf = await getDocumentProxy(Uint8Array.from(buffer));
+  try {
+    const [meta, outline, inspection, extracted] = await Promise.all([
+      getMeta(pdf),
+      extractOutline(pdf).catch(() => [] as OutlineItem[]),
+      inspectPages(pdf),
+      extractText(pdf, { mergePages: false }),
+    ]);
+
+    const numPages = inspection.totalPages;
+    const pageTexts = Array.isArray(extracted.text) ? extracted.text : [String(extracted.text)];
+    const wordsPerPage = pageTexts.map(
+      (txt) => txt.trim().split(/\s+/).filter(Boolean).length
+    );
+    const totalWords = wordsPerPage.reduce((sum, w) => sum + w, 0);
+
+    const title =
+      cleanMetadataText(meta.info?.Title) ||
+      cleanMetadataText(fallbackTitle.replace(/\.pdf$/i, "")) ||
+      "Untitled PDF";
+    const author = cleanMetadataText(meta.info?.Author) || "";
+    const description = cleanMetadataText(meta.info?.Subject) || "";
+
+    const page1Inspect = inspection.pages[0];
+    const flatOutline = flattenOutline(outline, numPages);
+    const skipFirstCover = Boolean(
+      page1Inspect && (wordsPerPage[0] ?? 0) < 25 && page1Inspect.imageCount >= 1
+    );
+    const chapterMetas =
+      flatOutline.length >= 2
+        ? normalizeOutlineToChapters(flatOutline, numPages, wordsPerPage)
+        : fallbackSections(numPages, wordsPerPage, skipFirstCover);
+
+    const excerptBudget = Math.max(
+      240,
+      Math.min(2000, Math.floor(46000 / Math.max(1, chapterMetas.length)))
+    );
+
+    const chapters: BookDigestChapter[] = [];
+    const sampleCorpusParts: string[] = [];
+
+    for (const ch of chapterMetas) {
+      const start = Math.max(1, ch.startPage ?? 1);
+      const end = Math.max(start, Math.min(numPages, ch.endPage ?? start));
+      const sliceTexts = pageTexts
+        .slice(start - 1, end)
+        .map((s) => s.replace(/\s+/g, " ").trim())
+        .filter(Boolean);
+      const joined = sliceTexts.join("\n\n");
+      const skipReason = isLikelySkippableTitle(ch.title, ch.wordCount);
+      if (joined) {
+        sampleCorpusParts.push(joined.slice(0, 6000));
+      }
+      let imgCount = 0;
+      for (let p = start; p <= end; p += 1) {
+        imgCount += inspection.pages[p - 1]?.imageCount ?? 0;
+      }
+
+      chapters.push({
+        chapterIndex: ch.index,
+        title: ch.title,
+        wordCount: ch.wordCount,
+        imageCount: imgCount,
+        suggestedSkip: Boolean(skipReason),
+        ...(skipReason ? { skipReason } : {}),
+        headings: [ch.title],
+        excerpt: joined.slice(0, excerptBudget),
+      });
+    }
+
+    const candidateTerms = extractCandidateTerms(
+      sampleCorpusParts.join("\n\n"),
+      [],
+      35
+    );
+
+    return {
+      title,
+      author,
+      description,
+      format: "pdf",
+      totalChapters: chapters.length,
+      totalWords,
+      chapters,
+      candidateTerms,
+    };
+  } finally {
+    await closePdfProxy(pdf);
+  }
+}
+
 async function closePdfProxy(pdf: unknown): Promise<void> {
   const maybe = pdf as {
     destroy?: () => Promise<void> | void;
@@ -246,21 +350,35 @@ export async function extractPdfChapter(input: {
   startPage: number;
   endPage: number;
   titleHint?: string;
+  chapterIndex?: number;
+  extractImages?: boolean;
 }): Promise<ExtractedChapterContent> {
   const pdf = await getDocumentProxy(Uint8Array.from(input.buffer));
   try {
     const totalPages = pdf.numPages;
     const start = Math.max(1, Math.min(totalPages, input.startPage));
     const end = Math.max(start, Math.min(totalPages, input.endPage));
-    const pageNums: number[] = [];
-    for (let p = start; p <= end; p += 1) pageNums.push(p);
+    const chIdx = input.chapterIndex ?? 1;
+    const shouldExtractImages = input.extractImages ?? true;
 
     const blocks: string[] = [];
     if (input.titleHint) {
       blocks.push(`# ${input.titleHint}`);
     }
 
-    for (const pageNo of pageNums) {
+    interface CandidatePdfImg {
+      pageNo: number;
+      hash: string;
+      width: number;
+      height: number;
+      rawPng: Buffer;
+      placeholderIdx: number;
+    }
+
+    const candidates: CandidatePdfImg[] = [];
+    const hashCounts = new Map<string, number>();
+
+    for (let pageNo = start; pageNo <= end; pageNo += 1) {
       const page = await pdf.getPage(pageNo);
       const textContent = await page.getTextContent();
       let pageStr = "";
@@ -280,12 +398,74 @@ export async function extractPdfChapter(input: {
         if (y !== null) lastY = y;
       }
       blocks.push(...pdfPageTextToBlocks(pageStr));
+
+      if (shouldExtractImages) {
+        try {
+          const imgs = await extractImages(pdf, pageNo, { format: "png" });
+          for (const im of imgs) {
+            if (im.width < 150 || im.height < 120) continue;
+            const rawPng = Buffer.from(im.data);
+            const hash = createHash("sha256").update(rawPng).digest("hex");
+            hashCounts.set(hash, (hashCounts.get(hash) ?? 0) + 1);
+            const placeholderIdx = blocks.length;
+            blocks.push(`__PDF_IMG_${candidates.length}__`);
+            candidates.push({
+              pageNo,
+              hash,
+              width: im.width,
+              height: im.height,
+              rawPng,
+              placeholderIdx,
+            });
+          }
+        } catch {
+          // non-fatal page image miss
+        }
+      }
+    }
+
+    const assets: ExtractedChapterAsset[] = [];
+    let imageCounter = 0;
+
+    for (let i = 0; i < candidates.length; i += 1) {
+      const cand = candidates[i]!;
+      const token = `__PDF_IMG_${i}__`;
+      const idxInBlocks = blocks.indexOf(token);
+      if (idxInBlocks < 0) continue;
+
+      const count = hashCounts.get(cand.hash) ?? 1;
+      const isRepeatedSmall =
+        count >= 3 && (cand.width * cand.height <= 260_000 || cand.height < 260);
+      if (isRepeatedSmall) {
+        blocks.splice(idxInBlocks, 1);
+        continue;
+      }
+
+      try {
+        const webp = await sharp(cand.rawPng)
+          .resize(1400, undefined, { fit: "inside", withoutEnlargement: true })
+          .webp({ quality: 82 })
+          .toBuffer();
+        imageCounter += 1;
+        const fname = `ch_${String(chIdx).padStart(2, "0")}_img_${String(imageCounter).padStart(2, "0")}.webp`;
+        const rel = `assets/${fname}`;
+        assets.push({
+          filename: fname,
+          relPath: rel,
+          buffer: webp,
+          contentType: "image/webp",
+          sizeBytes: webp.byteLength,
+        });
+        blocks[idxInBlocks] = `![Figure](${rel})\n<!-- IMAGE: ${rel} (${cand.width}x${cand.height}) -->`;
+      } catch {
+        blocks.splice(idxInBlocks, 1);
+      }
     }
 
     return {
       headingTitle: input.titleHint ?? `Pages ${start}–${end}`,
-      blocks,
-      assets: [],
+      blocks: blocks.filter((b) => b.trim().length > 0),
+      assets,
     };
   } finally {
     await closePdfProxy(pdf);

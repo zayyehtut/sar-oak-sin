@@ -81,16 +81,38 @@ export default async function ReaderPage({ params }: PageProps) {
     data.chapter.status
   );
 
+  const handle = cfg.mcpConnectorName.startsWith("@")
+    ? cfg.mcpConnectorName
+    : `@${cfg.mcpConnectorName}`;
+  const noteHint =
+    data.bookOpenNotesCount > 0
+      ? ` (စာဖတ်သူမှတ်ချက် ${data.bookOpenNotesCount} ခုကိုလည်း အရင်စစ်ဆေးပေးပါ)`
+      : "";
+
   const chapterPrompt = !isTranslated
-    ? `Start translating "${data.book.title}" (book_id: ${data.book.id}) from chapter ${data.chapter.chapterIndex} into Burmese using the ${cfg.mcpConnectorName} tool.`
+    ? `${handle} "${data.book.titleMy || data.book.title}" (book_id: ${data.book.id}) ရဲ့ အခန်း ${data.chapter.chapterIndex} ကို မြန်မာဘာသာပြန်ပေးပါ${noteHint}။`
     : null;
 
   const nextChapterPrompt = nextUntranslated
-    ? `Continue translating "${data.book.title}" (book_id: ${data.book.id}) from chapter ${nextUntranslated} into Burmese using the ${cfg.mcpConnectorName} tool.`
+    ? `${handle} "${data.book.titleMy || data.book.title}" (book_id: ${data.book.id}) ရဲ့ အခန်း ${nextUntranslated} ကို ဆက်လက်ဘာသာပြန်ပေးပါ${noteHint}။`
     : null;
+
+  const initialNotes = data.readerNotes.map((n) => ({
+    id: n.id,
+    chapterIndex: n.chapterIndex,
+    selectedText: n.selectedText,
+    contextSnippet: n.contextSnippet,
+    noteType: n.noteType,
+    comment: n.comment,
+    status: n.status,
+    resolutionNote: n.resolutionNote,
+    createdAt: n.createdAt.toISOString(),
+    resolvedAt: n.resolvedAt ? n.resolvedAt.toISOString() : null,
+  }));
 
   return (
     <ReaderClient
+      key={`${data.book.id}:${data.chapter.chapterIndex}`}
       book={{
         id: data.book.id,
         title: data.book.title,
@@ -117,6 +139,8 @@ export default async function ReaderPage({ params }: PageProps) {
       }}
       chapters={data.chapters}
       glossary={data.glossary}
+      initialNotes={initialNotes}
+      bookOpenNotesCount={data.bookOpenNotesCount}
       initialHtmlMy={initialHtmlMy}
       initialHtmlEn={initialHtmlEn}
       chapterPrompt={chapterPrompt}

@@ -9,16 +9,16 @@ Upload an `.epub` or digital `.pdf` in the web app, connect Gemini Web via OAuth
 ## Quick Start for Readers
 
 1. Sign in at **[sar-oak-sin.vercel.app](https://sar-oak-sin.vercel.app)** with an allowlisted Google account (`ALLOWED_EMAILS`).
-2. Upload an `.epub` or text-based `.pdf` file on the shelf (up to 50 MB).
+2. Upload an `.epub` or text-based `.pdf` file on the shelf (up to 40 MB).
 3. Click **Download Gemini Skill (.zip)** in the app header (`GET /api/skill/download`). It packages [`skill/SKILL.md`](skill/SKILL.md) (with your live server URL filled in) and [`skill/references/burmese-craft.md`](skill/references/burmese-craft.md). Import that `.zip` as a Custom Skill in Gemini Web.
 4. Add `https://sar-oak-sin.vercel.app/mcp` as an MCP Connector in Gemini Web and authorize via OAuth (`/auth/consent`).
-5. Ask Gemini to check your shelf (`shelf_status`) or translate a chapter. When finished, Gemini returns a direct `/read/<bookId>/<chapter>` link.
+5. For new books, ask Gemini to set up the book first (`start_book` `digest` -> `configure`) so it builds your Burmese summary, style guide, and starter glossary before translating Chapter 1. While reading, highlight any phrase to leave `glossary`, `style`, or `fix` notes for Gemini.
 
 ### မြန်မာလို အတိုချုံး (Usage in Burmese)
 
-1. [sar-oak-sin.vercel.app](https://sar-oak-sin.vercel.app) မှာ Allowlist ဝင်ထားတဲ့ Google Account နဲ့ Sign in ဝင်ပြီး EPUB သို့မဟုတ် PDF စာအုပ် တင်ပါ။
+1. [sar-oak-sin.vercel.app](https://sar-oak-sin.vercel.app) မှာ Allowlist ဝင်ထားတဲ့ Google Account နဲ့ Sign in ဝင်ပြီး EPUB သို့မဟုတ် PDF စာအုပ် တင်ပါ (40 MB အထိ)။
 2. ညာဘက်အပေါ်နားက **Download Gemini Skill (.zip)** ကို နှိပ်ဒေါင်းပြီး Gemini Web ထဲ Custom Skill အဖြစ် ထည့်ပါ (MCP Connector URL ကိုလည်း ချိတ်ထားပါ)။
-3. Gemini ကို *"ငါ့စာအုပ်စင် စစ်ပေး"* (သို့) *"အခန်း (၁) ဘာသာပြန်ပေး"* လို့ ခိုင်းပြီး ပြန်ပေးတဲ့ Reader Link ကနေ ဖုန်းနဲ့ရော ကွန်ပျူတာနဲ့ပါ အေးအေးဆေးဆေး ဖတ်နိုင်ပါတယ်။
+3. စာအုပ်အသစ်စရင် Gemini က စာအုပ်တစ်အုပ်လုံးကို အရင်လေ့လာပြီး Glossary နဲ့ Style ညှိပေးပါမယ်။ ဖတ်နေရင်း စိတ်ကြိုက်ပြင်ချင်တဲ့ စာကြောင်းကို Highlight ဆွဲပြီး မှတ်ချက်ပေးနိုင်ပါတယ်။
 
 ---
 
@@ -73,25 +73,25 @@ For developers and AI coding agents navigating the codebase:
 ├── src/
 │   ├── app/
 │   │   ├── page.tsx                              # Bookshelf home (BookshelfGrid + Upload + Storage drawer)
-│   │   ├── book/[bookId]/page.tsx                # Book overview, chapter list, glossary & actions
-│   │   ├── read/[bookId]/[chapter]/page.tsx      # Burmese chapter reader + recaps, takeaways & font/theme prefs
+│   │   ├── book/[bookId]/page.tsx                # Book overview, setup blueprint, chapters, glossary & notes
+│   │   ├── read/[bookId]/[chapter]/page.tsx      # Burmese chapter reader + highlight comments, lightbox & font prefs
 │   │   ├── auth/{sign-in,consent}/page.tsx       # Neon Auth login & OAuth MCP consent screen
 │   │   ├── mcp/route.ts                          # Streamable HTTP MCP endpoint + CORS & Bearer auth
 │   │   ├── .well-known/oauth-protected-resource/ # OAuth 2.0 Protected Resource metadata for Gemini Web
 │   │   └── api/
 │   │       ├── auth/[...path]/route.ts           # Neon Auth handler
-│   │       ├── books/**                          # Book CRUD, chapters, glossary, archive & source pruning
+│   │       ├── books/**                          # Book CRUD, setup PATCH, notes, chapters, glossary & archive
 │   │       ├── uploads/{presign,complete,local}/ # Direct/presigned EPUB & PDF upload pipeline
 │   │       ├── assets/[bookId]/[filename]/       # Authorized chapter diagram/image streaming
 │   │       ├── skill/download/route.ts           # Builds authenticated user's sar-oak-sin-skill.zip
 │   │       └── health/functions/route.ts         # Neon Function health proxy
-│   ├── components/                               # React client UI (Shelf, Reader, Upload modal, Storage drawer)
+│   ├── components/                               # React client UI (Shelf, Reader, Highlight Notes, Upload modal)
 │   ├── db/                                       # Drizzle schema, PGlite/Neon driver, repository & migrate.ts
 │   ├── lib/
 │   │   ├── auth/                                 # Neon Auth session + JWKS MCP JWT verifier + owner allowlist
 │   │   ├── burmese/                              # Cleaner, deterministic fluency QA gates, reading time
-│   │   ├── epub/                                 # EPUB XML/HTML parser, image extractor & smart chunker
-│   │   ├── pdf/                                  # unpdf digital PDF extractor & heading/chapter detector
+│   │   ├── epub/                                 # EPUB XML/HTML parser, image extractor & [[IMG:N]] chunker
+│   │   ├── pdf/                                  # unpdf digital PDF extractor, diagram extractor & heading detector
 │   │   ├── markdown.ts                           # remark + rehype-sanitize HTML renderer
 │   │   ├── storage/                              # S3 presign/put/get, local blob store & quota accounting
 │   │   ├── skill/archive.ts                      # Builds sar-oak-sin-skill.zip from skill/ + PUBLIC_BASE_URL
@@ -108,12 +108,13 @@ For developers and AI coding agents navigating the codebase:
 
 ### Database Schema (`src/db/schema.ts`)
 
-1. `books` — metadata, `format` (`epub` | `pdf`), `register` (`modern` | `literary`), `status` (`inbox` | `reading` | `archived`), chapter counts, source size, owner email.
+1. `books` — metadata, `format` (`epub` | `pdf`), `register` (`modern` | `literary`), `book_summary_my`, `style_guide_my`, `setup_completed`, `status` (`inbox` | `reading` | `archived`), chapter counts, source size, owner email.
 2. `chapters` — per-chapter English & Burmese titles, EPUB locator or PDF `start_page`/`end_page`, chunk count, stitched `source_md` / `translated_md`, `recap_my`, `takeaways_json` (`jsonb`), `last_read_scroll_pct`.
 3. `chunks` — ordered translation packets with `source_md`, `translated_md`, `fluency_score`, `qa_report_json` (`jsonb`), and `status` (`pending` | `needs_polish` | `verified`).
-4. `glossary_terms` — per-book unique `(book_id, lower(en_term))` -> `my_term` terminology lock.
-5. `assets` — extracted chapter diagrams/images mapped to `./assets/<filename>` in chapter Markdown.
+4. `glossary_terms` — per-book unique `(book_id, lower(en_term))` -> `my_term`, tagged by `kind` (`concept` | `person` | `place` | `other`).
+5. `assets` — extracted chapter diagrams/images mapped to `assets/<filename>` in chapter Markdown.
 6. `pending_uploads` — short-lived upload tokens binding owner email, format, and expected size before ingestion.
+7. `reader_notes` — reader highlight feedback notes (`glossary` | `style` | `fix`) surfaced to Gemini until marked `applied`.
 
 ---
 
@@ -123,13 +124,13 @@ All MCP requests require a valid OAuth Bearer token verified via Neon Auth JWKS 
 
 | Tool | Key Inputs | Purpose |
 | --- | --- | --- |
-| `shelf_status` | `status_filter?` | Lists books on shelf, chapter readiness, direct reader links, and storage quota |
-| `start_book` | `book_id`, `register?`, `title_my?` | Locks voice register (`modern` \| `literary`), moves `inbox` -> `reading`, returns chapter map |
-| `get_chunk_packet` | `book_id`, `chapter_index`, `chunk_index?`, `chunk_word_target?` | Parses chapter on demand and returns next unverified chunk + active glossary + verified tail |
-| `save_and_verify_chunk` | `book_id`, `chapter_index`, `chunk_index`, `burmese_md`, `new_glossary_terms?`, `reopen?`, `include_next_packet?` | Saves Burmese chunk, runs deterministic QA gates, updates glossary, optionally returns next chunk inline |
-| `finish_chapter` | `book_id`, `chapter_index`, `title_my`, `recap_my`, `takeaways_my` | Ensures all chunks are verified, stitches chapter Markdown, returns `readerUrl` |
-| `skip_chapter` | `book_id`, `chapter_index`, `title_my`, `recap_my`, `takeaways_my` | Marks front matter or optional chapters `skipped` with Burmese summary + 3 takeaways |
-| `manage_glossary` | `book_id`, `action` (`list` \| `upsert` \| `delete`), `terms?` | Reads or edits per-book `English -> Burmese` glossary entries |
+| `shelf_status` | `status_filter?` | Lists books on shelf, setup readiness, open reader note counts, and storage quota |
+| `start_book` | `book_id`, `mode?`, `register?`, `title_my?`, `book_summary_my?`, `style_guide_my?`, `starter_glossary?`, `skip_chapters?` | Digests full book outline (`digest`), configures blueprint (`configure`), or inspects status |
+| `get_chunk_packet` | `book_id`, `chapter_index`, `chunk_index?`, `chunk_word_target?` | Returns ~1500w chunk with `[[IMG:N]]` markers, `bookContext`, `activeGlossary`, `suggestedNewTerms` & `openReaderNotes` |
+| `save_and_verify_chunk` | `book_id`, `chapter_index`, `chunk_index`, `burmese_md`, `new_glossary_terms?`, `resolve_notes?`, `reopen?`, `include_next_packet?`, `finish?` | Rebinds `[[IMG:N]]`, runs deterministic QA gates, resolves notes, optionally finishes chapter in 1 step |
+| `finish_chapter` | `book_id`, `chapter_index`, `title_my`, `recap_my`, `takeaways_my`, `resolve_notes?` | Ensures all chunks are verified, stitches chapter Markdown, returns `readerUrl` |
+| `skip_chapter` | `book_id`, `chapter_index`, `title_my?`, `recap_my?`, `takeaways_my?` | Marks front matter or optional chapters `skipped` with crisp defaults |
+| `manage_glossary` | `book_id`, `action`, `terms?`, `style_guide_my?`, `resolve_notes?` | Edits per-book `English -> Burmese` glossary terms (`kind`), `style_guide_my`, and resolves reader notes |
 
 ---
 

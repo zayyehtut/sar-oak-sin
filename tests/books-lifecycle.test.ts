@@ -228,7 +228,8 @@ describe("BookService full lifecycle against PGlite + LocalBlobStore", () => {
       bookId: pre.bookId,
       chapterIndex: 1,
     });
-    expect(packet.sourceMd).toContain("assets/ch_01_img_01.webp");
+    expect(packet.sourceMd).toContain("[[IMG:1 | Architecture diagram]]");
+    expect(packet.images?.[0]?.filename).toBe("ch_01_img_01.webp");
 
     // Translate ch1 preserving diagram link & pure modern register
     const burmeseChunk =
@@ -243,7 +244,7 @@ describe("BookService full lifecycle against PGlite + LocalBlobStore", () => {
       chapterIndex: 1,
       chunkIndex: 1,
       burmeseMd: burmeseChunk,
-      newGlossaryTerms: [{ en: "Queues", my: "တန်းစီစနစ်တွေ", notes: "Traffic buffer" }],
+      newGlossaryTerms: [{ en: "Queues", my: "တန်းစီစနစ်တွေ", kind: "concept", notes: "Traffic buffer" }],
       includeNextPacket: true,
     });
     expect(verified.passedGate).toBe(true);
@@ -315,7 +316,7 @@ describe("BookService full lifecycle against PGlite + LocalBlobStore", () => {
       env.blobs.headSize(env.cfg.uploadsBucket, pre.blobKey)
     ).rejects.toThrow();
 
-    // 8. Digital PDF upload & extraction works identically
+    // 8. Digital PDF upload + whole-book digest/configure + [[IMG:N]] 1-step finish + reader notes + quick skip
     const pdfBytes = createSamplePdf();
     const pdfPre = await env.service.presignUpload(OWNER, {
       filename: "manual.pdf",
@@ -329,11 +330,126 @@ describe("BookService full lifecycle against PGlite + LocalBlobStore", () => {
       filename: "manual.pdf",
     });
     expect(pdfDone.book.format).toBe("pdf");
+    expect(pdfDone.book.setupCompleted).toBe(false);
+
+    const digested = await env.service.startBook(OWNER, {
+      bookId: pdfPre.bookId,
+      mode: "digest",
+    });
+    expect(digested.mode).toBe("digest");
+    expect(digested.digest?.totalChapters).toBeGreaterThanOrEqual(1);
+
+    const configured = await env.service.startBook(OWNER, {
+      bookId: pdfPre.bookId,
+      mode: "configure",
+      register: "modern",
+      titleMy: "PDF လမ်းညွှန်စာအုပ်",
+      bookSummaryMy: "စနစ်ဒီဇိုင်းဆိုင်ရာ အနှစ်ချုပ်ဖြစ်ပါတယ်။",
+      styleGuideMy: "နွေးထွေးပြီး စကားပြေပီပြင်သော အရေးအသားသုံးပါ။",
+      starterGlossary: [
+        { en: "PDF", my: "ပီဒီအက်ဖ်", kind: "other" },
+      ],
+    });
+    expect(configured.book.setupCompleted).toBe(true);
+    expect(configured.book.bookSummaryMy).toContain("အနှစ်ချုပ်");
+
+    // Also test whole-book configure skip + [[IMG:1]] auto-rebind + 1-step finish on an EPUB
+    const epub2Bytes = await createSampleEpub("Resilient Setup Book");
+    const epub2Pre = await env.service.presignUpload(OWNER, {
+      filename: "setup.epub",
+      sizeBytes: epub2Bytes.byteLength,
+    });
+    await env.blobs.putBytes(env.cfg.uploadsBucket, epub2Pre.blobKey, epub2Bytes, "application/epub+zip");
+    await env.service.completeUpload(OWNER, {
+      bookId: epub2Pre.bookId,
+      blobKey: epub2Pre.blobKey,
+      filename: "setup.epub",
+    });
+
+    const epubDigest = await env.service.startBook(OWNER, {
+      bookId: epub2Pre.bookId,
+      mode: "digest",
+    });
+    expect(epubDigest.digest?.chapters[1]?.suggestedSkip).toBe(true);
+
+    const epubConfig = await env.service.startBook(OWNER, {
+      bookId: epub2Pre.bookId,
+      mode: "configure",
+      titleMy: "စနစ်ဒီဇိုင်း",
+      skipChapters: [{ chapterIndex: 2, reason: "Acknowledgments skipped" }],
+    });
+    expect(epubConfig.skippedChapters).toEqual([2]);
+
     const pdfPacket = await env.service.getChunkPacket(OWNER, {
       bookId: pdfPre.bookId,
       chapterIndex: 1,
     });
     expect(pdfPacket.sourceMd).toContain("Digital PDF chapter prose");
+    expect(pdfPacket.bookContext?.styleGuideMy).toContain("နွေးထွေး");
+
+    // Reader highlight note creation & surfacing in next chunk packet + resolution via manageGlossary
+    const epubPacket1 = await env.service.getChunkPacket(OWNER, {
+      bookId: epub2Pre.bookId,
+      chapterIndex: 1,
+    });
+    expect(epubPacket1.images?.[0]?.token).toBe("[[IMG:1 | Architecture diagram]]");
+
+    const oneStepSave = await env.service.saveAndVerifyChunk(OWNER, {
+      bookId: epub2Pre.bookId,
+      chapterIndex: 1,
+      chunkIndex: 1,
+      burmeseMd:
+        "# အခန်း ၁\n\n" +
+        "တန်းစီစနစ်တွေက ဝန်အားတက်ချိန်မှာ ဖြတ်သန်းနှုန်းကို ထိန်းထားပေးနိုင်ပါတယ်။\n\n" +
+        "[[IMG:1 | ဗိသုကာပုံ]]\n\n" +
+        "အသုံးပြုသူတွေ စိတ်ချလက်ချ ဖတ်ရှုနိုင်အောင် စနစ်ကို တည်ဆောက်ထားပါတယ်။",
+      finish: {
+        titleMy: "အခန်း ၁။ အခြေခံ",
+        recapMy: "တန်းစီစနစ်တွေက ဝန်အားကို ထိန်းပေးပုံ ဖြစ်ပါတယ်။",
+        takeawaysMy: [
+          "ဝန်အားထိန်းပေးနိုင်ပါတယ်။",
+          "ပုံနဲ့တကွ ရှင်းပြထားပါတယ်။",
+          "စနစ်တည်ငြိမ်မှု ရှိပါတယ်။",
+        ],
+      },
+    });
+    expect(oneStepSave.passedGate).toBe(true);
+    expect(oneStepSave.finishedChapter?.status).toBe("ready");
+
+    const noteCreated = await env.service.createBookReaderNote(OWNER, {
+      bookId: epub2Pre.bookId,
+      chapterIndex: 1,
+      selectedText: "တန်းစီစနစ်တွေ",
+      noteType: "glossary",
+      comment: "Queue ကို တန်းစီစနစ်လို့ပဲ ဆက်သုံးပေးပါ",
+    });
+    expect(noteCreated.note.status).toBe("open");
+    expect(noteCreated.copyPrompt).toContain(noteCreated.note.id);
+
+    const detailWithNote = await env.service.getBookDetail(OWNER, epub2Pre.bookId);
+    expect(detailWithNote.book.openNotesCount).toBe(1);
+    expect(detailWithNote.readerNotes).toHaveLength(1);
+
+    const resolvedGlossary = await env.service.manageGlossary(OWNER, {
+      bookId: epub2Pre.bookId,
+      action: "upsert",
+      terms: [{ en: "Queues", my: "တန်းစီစနစ်", kind: "concept" }],
+      styleGuideMy: "ပေါ့ပေါ့ပါးပါး မြန်မာစကားပြေ သုံးပါ",
+      resolveNotes: [{ id: noteCreated.note.id, resolutionNote: "Updated glossary" }],
+    });
+    expect(resolvedGlossary.resolvedNotesCount).toBe(1);
+    expect(resolvedGlossary.styleGuideMy).toContain("မြန်မာစကားပြေ");
+
+    const detailResolved = await env.service.getBookDetail(OWNER, epub2Pre.bookId);
+    expect(detailResolved.book.openNotesCount).toBe(0);
+    expect(detailResolved.readerNotes[0]?.status).toBe("applied");
+
+    // Quick skipChapter with omitted recapMy/takeawaysMy
+    const quickSkip = await env.service.skipChapter(OWNER, {
+      bookId: epub2Pre.bookId,
+      chapterIndex: 2,
+    });
+    expect(quickSkip.status).toBe("skipped");
   });
 
   it("enforces 5-active-raw-book cap, recovers slot on deleteBook, and enforces 95% ceiling", async () => {

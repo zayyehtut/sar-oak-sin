@@ -219,54 +219,124 @@ export async function loadAssetOffline(
   }
 }
 
+export async function deleteAssetOffline(
+  bookId: string,
+  filename: string
+): Promise<void> {
+  const db = await openOfflineDb();
+  if (!db) return;
+  try {
+    const tx = db.transaction(STORE_ASSETS, "readwrite");
+    await idbReq(tx.objectStore(STORE_ASSETS).delete(assetKey(bookId, filename)));
+  } catch {
+    // ignore
+  } finally {
+    db.close();
+  }
+}
+
+function isValidImageBlob(blob: Blob | null | undefined): blob is Blob {
+  return Boolean(
+    blob &&
+      blob.size > 0 &&
+      blob.type &&
+      blob.type.toLowerCase().startsWith("image/")
+  );
+}
+
+export async function resolveOfflineImageUrl(
+  bookId: string,
+  assetPath: string
+): Promise<{ src: string; revoke?: () => void }> {
+  const cleanPath = assetPath.split("?")[0]?.split("#")[0] ?? assetPath;
+  const filename = cleanPath.split("/").pop();
+  if (!filename || typeof window === "undefined") {
+    return { src: assetPath };
+  }
+
+  try {
+    const cachedBlob = await loadAssetOffline(bookId, filename);
+    if (isValidImageBlob(cachedBlob)) {
+      const objectUrl = URL.createObjectURL(cachedBlob);
+      return {
+        src: objectUrl,
+        revoke: () => URL.revokeObjectURL(objectUrl),
+      };
+    }
+    if (cachedBlob) {
+      await deleteAssetOffline(bookId, filename);
+    }
+  } catch {
+    // fall back to network asset URL
+  }
+
+  return { src: assetPath };
+}
+
 export function hydrateOfflineImages(
   containerEl: HTMLElement | null,
   bookId: string
-): void {
-  if (!containerEl || typeof window === "undefined") return;
+): () => void {
+  if (!containerEl || typeof window === "undefined") return () => {};
   const imgs = Array.from(
     containerEl.querySelectorAll<HTMLImageElement>("img[data-asset-src]")
   );
 
-  for (const img of imgs) {
-    const assetPath = img.getAttribute("data-asset-src");
-    if (!assetPath) continue;
-    const filename = assetPath.split("/").pop();
-    if (!filename) continue;
+  let disposed = false;
+  const createdUrls: string[] = [];
 
-    // Set lazy loading BEFORE setting/replacing src
-    img.loading = "lazy";
-    img.decoding = "async";
+  void (async () => {
+    for (const img of imgs) {
+      if (disposed) break;
+      const assetPath = img.getAttribute("data-asset-src");
+      if (!assetPath) continue;
+      const filename = assetPath.split("/").pop();
+      if (!filename) continue;
 
-    void (async () => {
+      img.loading = "lazy";
+      img.decoding = "async";
+
       try {
         const cachedBlob = await loadAssetOffline(bookId, filename);
-        if (cachedBlob) {
+        if (disposed) break;
+        if (isValidImageBlob(cachedBlob)) {
           const objectUrl = URL.createObjectURL(cachedBlob);
-          const cleanup = () => URL.revokeObjectURL(objectUrl);
-          img.addEventListener("load", cleanup, { once: true });
-          img.addEventListener("error", cleanup, { once: true });
+          createdUrls.push(objectUrl);
           img.src = objectUrl;
-          return;
+          continue;
+        }
+        if (cachedBlob) {
+          await deleteAssetOffline(bookId, filename);
         }
 
         if (navigator.onLine) {
           if (!img.getAttribute("src")) {
             img.src = assetPath;
           }
-          const resp = await fetch(assetPath);
-          if (resp.ok) {
+          const resp = await fetch(assetPath, { credentials: "same-origin" });
+          if (disposed) break;
+          const contentType = (resp.headers.get("content-type") ?? "").toLowerCase();
+          if (resp.ok && contentType.startsWith("image/")) {
             const blob = await resp.blob();
-            await saveAssetOffline(bookId, filename, blob);
+            if (!disposed && blob.size > 0) {
+              await saveAssetOffline(bookId, filename, blob);
+            }
           }
         }
       } catch {
-        if (!img.getAttribute("src")) {
+        if (!disposed && !img.getAttribute("src")) {
           img.src = assetPath;
         }
       }
-    })();
-  }
+    }
+  })();
+
+  return () => {
+    disposed = true;
+    for (const url of createdUrls) {
+      URL.revokeObjectURL(url);
+    }
+  };
 }
 
 export async function clearAllOfflineData(): Promise<void> {

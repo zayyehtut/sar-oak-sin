@@ -363,7 +363,8 @@
   margin: 1.75em auto;
   border-radius: 0.85rem;
   border: 1px solid var(--shelf-border);
-  background-color: var(--card-bg);
+  background-color: #f8f5ec;
+  padding: 0.35rem;
   cursor: zoom-in;
 }
 

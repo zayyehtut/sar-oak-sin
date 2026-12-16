@@ -15,10 +15,12 @@ const glossaryBodySchema = z.object({
       z.object({
         en: z.string().trim().min(1).max(200),
         my: z.string().trim().max(400).optional(),
+        kind: z.enum(["concept", "person", "place", "other"]).optional(),
         notes: z.string().trim().max(800).optional(),
       })
     )
     .optional(),
+  styleGuideMy: z.string().max(12000).optional(),
 });
 
 export async function GET(request: Request, context: Context) {
@@ -60,6 +62,7 @@ export async function POST(request: Request, context: Context) {
       bookId,
       action: parsed.data.action,
       terms: parsed.data.terms,
+      styleGuideMy: parsed.data.styleGuideMy,
     });
     return NextResponse.json(res, { status: 200 });
   } catch (error) {

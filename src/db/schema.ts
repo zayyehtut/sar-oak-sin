@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   index,
   integer,
   jsonb,
@@ -16,6 +17,9 @@ export type BookStatus = "inbox" | "reading" | "archived";
 export type ChapterStatus = "unread" | "in_progress" | "ready" | "read" | "skipped";
 export type ChunkStatus = "pending" | "needs_polish" | "verified";
 export type CoverPalette = "jade" | "lacquer" | "indigo" | "ochre" | "plum" | "teak";
+export type GlossaryTermKind = "concept" | "person" | "place" | "other";
+export type ReaderNoteType = "glossary" | "style" | "fix";
+export type ReaderNoteStatus = "open" | "applied";
 
 export const books = pgTable(
   "books",
@@ -26,6 +30,9 @@ export const books = pgTable(
     titleMy: text("title_my"),
     author: text("author").notNull().default(""),
     description: text("description").notNull().default(""),
+    bookSummaryMy: text("book_summary_my"),
+    styleGuideMy: text("style_guide_my"),
+    setupCompleted: boolean("setup_completed").notNull().default(false),
     format: varchar("format", { length: 16 }).$type<BookFormat>().notNull().default("epub"),
     coverBlobKey: text("cover_blob_key"),
     coverPalette: varchar("cover_palette", { length: 32 })
@@ -122,6 +129,10 @@ export const glossaryTerms = pgTable(
       .references(() => books.id, { onDelete: "cascade" }),
     enTerm: text("en_term").notNull(),
     myTerm: text("my_term").notNull(),
+    kind: varchar("kind", { length: 24 })
+      .$type<GlossaryTermKind>()
+      .notNull()
+      .default("concept"),
     notes: text("notes").notNull().default(""),
     firstChapter: integer("first_chapter"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -170,9 +181,39 @@ export const pendingUploads = pgTable(
   (table) => [index("idx_pending_uploads_expires").on(table.expiresAt)]
 );
 
+export const readerNotes = pgTable(
+  "reader_notes",
+  {
+    id: text("id").primaryKey(),
+    bookId: text("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    chapterIndex: integer("chapter_index").notNull(),
+    selectedText: text("selected_text").notNull(),
+    contextSnippet: text("context_snippet").notNull().default(""),
+    noteType: varchar("note_type", { length: 24 })
+      .$type<ReaderNoteType>()
+      .notNull()
+      .default("glossary"),
+    comment: text("comment").notNull(),
+    status: varchar("status", { length: 16 })
+      .$type<ReaderNoteStatus>()
+      .notNull()
+      .default("open"),
+    resolutionNote: text("resolution_note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("idx_reader_notes_book_status").on(table.bookId, table.status),
+    index("idx_reader_notes_book_chapter").on(table.bookId, table.chapterIndex),
+  ]
+);
+
 export type BookRow = typeof books.$inferSelect;
 export type ChapterRow = typeof chapters.$inferSelect;
 export type ChunkRow = typeof chunks.$inferSelect;
 export type GlossaryTermRow = typeof glossaryTerms.$inferSelect;
 export type AssetRow = typeof assets.$inferSelect;
 export type PendingUploadRow = typeof pendingUploads.$inferSelect;
+export type ReaderNoteRow = typeof readerNotes.$inferSelect;

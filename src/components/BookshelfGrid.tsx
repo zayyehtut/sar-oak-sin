@@ -6,6 +6,7 @@ import {
   BookOpen,
   BookPlus,
   Download,
+  MessageSquareText,
   Search,
   Settings2,
   Sparkles,
@@ -40,12 +41,27 @@ export function BookshelfGrid({
   mcpUrl,
 }: BookshelfGridProps) {
   const { lang, t } = useUiLang();
-  const [books, setBooks] = useState<BookCardSummary[]>(initialBooks);
-  const [quota, setQuota] = useState<QuotaStatus>(initialQuota);
+  const [booksOverride, setBooksOverride] = useState<{
+    base: BookCardSummary[];
+    value: BookCardSummary[];
+  } | null>(null);
+  const [quotaOverride, setQuotaOverride] = useState<{
+    base: QuotaStatus;
+    value: QuotaStatus;
+  } | null>(null);
   const [tab, setTab] = useState<"active" | "archived">("active");
   const [query, setQuery] = useState("");
   const [uploadOpen, setUploadOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const books =
+    booksOverride && booksOverride.base === initialBooks
+      ? booksOverride.value
+      : initialBooks;
+  const quota =
+    quotaOverride && quotaOverride.base === initialQuota
+      ? quotaOverride.value
+      : initialQuota;
 
   const activeBooks = useMemo(
     () => books.filter((b) => b.status !== "archived"),
@@ -84,20 +100,18 @@ export function BookshelfGrid({
         books?: BookCardSummary[];
         quota?: QuotaStatus;
       };
-      if (data.books) setBooks(data.books);
-      if (data.quota) setQuota(data.quota);
+      if (data.books) {
+        setBooksOverride({ base: initialBooks, value: data.books });
+      }
+      if (data.quota) {
+        setQuotaOverride({ base: initialQuota, value: data.quota });
+      }
     } catch {
       // ignore transient refresh failure
     }
   }
 
-  const featuredTargetChapter = featuredBook
-    ? featuredBook.lastReadChapter > 0
-      ? featuredBook.lastReadChapter
-      : featuredBook.readyChapters > 0
-        ? featuredBook.currentChapter
-        : 1
-    : 1;
+  const featuredTargetChapter = featuredBook?.continueChapter ?? 1;
 
   return (
     <div className="editorial-canvas min-h-dvh pb-20">
@@ -186,6 +200,19 @@ export function BookshelfGrid({
                     {featuredBook.format.toUpperCase()} ·{" "}
                     {t.chaptersReady(featuredBook.readyChapters, featuredBook.totalChapters)}
                   </span>
+                  {!featuredBook.setupCompleted ? (
+                    <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                      {lang === "my" ? "Setup လိုသေး" : "Needs setup"}
+                    </span>
+                  ) : null}
+                  {featuredBook.openNotesCount > 0 ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                      <MessageSquareText className="h-3 w-3" />
+                      {lang === "my"
+                        ? `မှတ်ချက် ${featuredBook.openNotesCount}`
+                        : `${featuredBook.openNotesCount} notes`}
+                    </span>
+                  ) : null}
                 </div>
 
                 <div>
@@ -365,9 +392,16 @@ export function BookshelfGrid({
                               {book.author}
                             </p>
                           ) : null}
-                          <p className="text-[11px] font-medium text-[var(--accent-strong)]">
-                            {t.chaptersReady(book.readyChapters, book.totalChapters)}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-[11px] font-medium text-[var(--accent-strong)]">
+                              {t.chaptersReady(book.readyChapters, book.totalChapters)}
+                            </p>
+                            {book.openNotesCount > 0 ? (
+                              <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                                {book.openNotesCount} {lang === "my" ? "မှတ်ချက်" : "notes"}
+                              </span>
+                            ) : null}
+                          </div>
                         </div>
                       </Link>
                     ))}

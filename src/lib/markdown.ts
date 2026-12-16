@@ -5,6 +5,9 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 
+import { extractAssetFilename } from "@/lib/epub/chunker";
+import { getConfig } from "@/lib/config";
+
 type SanitizeSchema = NonNullable<Parameters<typeof rehypeSanitize>[0]>;
 type HastRoot = Parameters<ReturnType<typeof rehypeSanitize>>[0];
 
@@ -20,10 +23,7 @@ interface HastParent {
 }
 
 export const SAFE_ASSET_URL_RE =
-  /^\/api\/assets\/[A-Za-z0-9_-]+\/ch_\d+_img_\d+\.(?:png|webp)$/;
-
-const RELATIVE_ASSET_URL_RE =
-  /^(?:\.\/)?assets\/(ch_\d+_img_\d+\.(?:png|webp))$/;
+  /^\/api\/assets\/[A-Za-z0-9_-]+\/ch_\d+_img_\d+\.(?:webp|png|jpe?g|gif)$/i;
 
 const SANITIZE_SCHEMA: SanitizeSchema = {
   ...defaultSchema,
@@ -91,6 +91,13 @@ function visitElements(
 }
 
 function rehypeSarOakAssets(bookId?: string) {
+  let allowedOrigin: string | undefined;
+  try {
+    allowedOrigin = new URL(getConfig().publicBaseUrl).origin;
+  } catch {
+    allowedOrigin = undefined;
+  }
+
   return (tree: HastRoot) => {
     visitElements(tree as unknown as HastParent, (el, parent, index) => {
       if (el.tagName === "a") {
@@ -110,10 +117,12 @@ function rehypeSarOakAssets(bookId?: string) {
           typeof el.properties?.src === "string" ? el.properties.src.trim() : "";
         let resolvedSrc = rawSrc;
         if (bookId) {
-          const relMatch = RELATIVE_ASSET_URL_RE.exec(rawSrc);
-          if (relMatch?.[1]) {
-            resolvedSrc = `/api/assets/${bookId}/${relMatch[1]}`;
+          const fname = extractAssetFilename(rawSrc, bookId, allowedOrigin);
+          if (!fname) {
+            parent.children.splice(index, 1);
+            return;
           }
+          resolvedSrc = `/api/assets/${bookId}/${fname}`;
         }
         if (!SAFE_ASSET_URL_RE.test(resolvedSrc)) {
           // Remove any external or unverified image from the AST before sanitization

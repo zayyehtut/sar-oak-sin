@@ -1,8 +1,10 @@
 export type BookRegisterMode = "modern" | "literary";
+export type GlossaryKind = "concept" | "person" | "place" | "other";
 
 export interface GlossaryEntry {
   en: string;
   my: string;
+  kind?: GlossaryKind;
   notes?: string;
 }
 
@@ -38,6 +40,7 @@ export interface BurmeseCleanResult {
   hardFails: QaIssue[];
   warnings: QaIssue[];
   activeGlossaryMissing: string[];
+  activeGlossaryHints: string[];
   untranslatedLines: QaIssue[];
 }
 
@@ -54,6 +57,8 @@ const THUMA_RE = /(?<![\u1000-\u103F])သူမ(?![\u102B-\u103E]|တူ)/g;
 const THIN_RE =
   /(?<![\u1000-\u103F])သင်(?:ဟာ|က|တို့|လည်း)?(?=[\s။၊]|$)|(?<![\u1000-\u103F])သင့်(?:ရဲ့|ကို|ဆီ|အတွက်|မှာ|အနေနဲ့)/g;
 const HMU_WORD_RE = /[^\s။၊“”"()]+မှု[^\s။၊“”"()]*/g;
+const LEXICAL_HMU_RE =
+  /(?:\u1019\u103E\u102F[\u1000-\u1021]\u103A|လူမှု|ယဉ်ကျေးမှု|အမှု|ပြစ်မှု|ဥပဒေမှု)/;
 const HAA_TOPIC_RE = /ဟာ(?=\s)/g;
 const COPULA_BLOAT_RE = /(?:တာပဲ|မှာ|တာ)\s*ဖြစ်ပါတယ်/g;
 
@@ -93,11 +98,25 @@ export function filterGlossaryForText(
     if (!term) continue;
     if (isAsciiOnly(term)) {
       const pattern = new RegExp(
-        `(?<![A-Za-z0-9])${escapeRegex(term)}(?![A-Za-z0-9])`,
+        `(?<![A-Za-z0-9])${escapeRegex(term)}(?:s|es|'s|’s)?(?![A-Za-z0-9])`,
         "i"
       );
       if (pattern.test(text)) {
         active.push(item);
+        continue;
+      }
+      if (item.kind === "person" && term.includes(" ")) {
+        const parts = term.split(/\s+/).filter(Boolean);
+        const surname = parts[parts.length - 1] ?? "";
+        if (surname.length >= 4 && /^[A-Za-z-]+$/.test(surname)) {
+          const surnameRe = new RegExp(
+            `(?<![A-Za-z0-9])${escapeRegex(surname)}(?:'s|’s)?(?![A-Za-z0-9])`,
+            "i"
+          );
+          if (surnameRe.test(text)) {
+            active.push(item);
+          }
+        }
       }
     } else if (text.includes(term)) {
       active.push(item);
@@ -166,7 +185,17 @@ function cleanProseLine(line: string): {
   stats: Record<string, number>;
 } {
   const stats: Record<string, number> = {};
-  let s = line;
+
+  // Protect code spans, markdown links/images, [[IMG:...]] tags, and URLs BEFORE punctuation/spacing edits
+  const protectedTokens: string[] = [];
+  let s = line.replace(
+    /`[^`]+`|!?\[[^\]]*\]\([^)]+\)|\[\[IMG:[^\]]+\]\]|https?:\/\/\S+/gi,
+    (match) => {
+      const idx = protectedTokens.length;
+      protectedTokens.push(match);
+      return `\x00P${idx}\x00`;
+    }
+  );
 
   // V2b: ရှ without stray asat & နော့ -> နော်
   let sNew = s.replace(/\u101b\u103a\u103e/g, "\u101b\u103e");
@@ -214,27 +243,13 @@ function cleanProseLine(line: string): {
   }
 
   // MLF spacing: ensure space between ASCII alphanumeric/closing-paren and Myanmar letters
-  const protectedTokens: string[] = [];
-  const sWork = s.replace(
-    /`[^`]+`|\[[^\]]+\]\([^)]+\)|https?:\/\/\S+/g,
-    (match) => {
-      const idx = protectedTokens.length;
-      protectedTokens.push(match);
-      return `\x00P${idx}\x00`;
-    }
-  );
-
   const latinMy1 = new RegExp(`([A-Za-z0-9)])([${MY_LETTER}])`, "g");
   const latinMy2 = new RegExp(`([${MY_LETTER}])([A-Za-z0-9(])`, "g");
-  let sSpaced = sWork.replace(latinMy1, "$1 $2").replace(latinMy2, "$1 $2");
-  if (sSpaced !== sWork) {
+  const sSpaced = s.replace(latinMy1, "$1 $2").replace(latinMy2, "$1 $2");
+  if (sSpaced !== s) {
     stats.latin_my_spacing_fixed = (stats.latin_my_spacing_fixed ?? 0) + 1;
+    s = sSpaced;
   }
-  for (let idx = 0; idx < protectedTokens.length; idx += 1) {
-    const token = protectedTokens[idx] ?? "";
-    sSpaced = sSpaced.replace(`\x00P${idx}\x00`, token);
-  }
-  s = sSpaced;
 
   // V6: collapse extra horizontal spaces while keeping indentation
   const mIndent = /^(\s*)(.*)$/.exec(s);
@@ -246,6 +261,11 @@ function cleanProseLine(line: string): {
       stats.double_spaces_fixed = (stats.double_spaces_fixed ?? 0) + 1;
       s = indent + bodyCollapsed;
     }
+  }
+
+  for (let idx = 0; idx < protectedTokens.length; idx += 1) {
+    const token = protectedTokens[idx] ?? "";
+    s = s.replace(`\x00P${idx}\x00`, token);
   }
 
   return { text: s, stats };
@@ -286,7 +306,12 @@ export function cleanBurmeseMarkdown(
       outLines.push(line);
       continue;
     }
-    if (inFence || stripped.startsWith("<!--")) {
+    if (
+      inFence ||
+      stripped.startsWith("<!--") ||
+      stripped.startsWith("![") ||
+      /^\[\[IMG:/i.test(stripped)
+    ) {
       outLines.push(line);
       continue;
     }
@@ -345,6 +370,11 @@ export function cleanBurmeseMarkdown(
   let copBloatHits = 0;
   const copBloatLines: number[] = [];
   let copulaEndingCount = 0;
+  let calqueCount = 0;
+
+  const lockedHmuTerms = glossaryEntries
+    .map((g) => g.my.trim())
+    .filter((my) => my.includes("မှု"));
 
   const paragraphs: Array<{ startLine: number; text: string }> = [];
   let curParaLines: string[] = [];
@@ -373,6 +403,7 @@ export function cleanBurmeseMarkdown(
       inFence ||
       !s ||
       s.startsWith("![") ||
+      /^\[\[IMG:/i.test(s) ||
       s.startsWith("|") ||
       s.startsWith("<!--") ||
       /^[-*_]{3,}$/.test(s)
@@ -440,6 +471,17 @@ export function cleanBurmeseMarkdown(
           detail: "Literary final 'သည်'/'၏' found outside quotes in modern narration",
         });
       }
+      if (
+        /ခြင်း\s*ခံရ/.test(noQuotes) ||
+        /အခြားစကားလုံးများဖြင့်\s*ဆိုရသော်|(?<![\u1000-\u103F])၎င်း၏/.test(noQuotes)
+      ) {
+        calqueCount += 1;
+        warnings.push({
+          rule: "STYLE.translationese_calque",
+          line: lineNo,
+          detail: "Translationese calque phrasing detected (e.g. 'ခြင်း ခံရ', '၎င်း၏') — rephrase into natural active Burmese",
+        });
+      }
       const tHits = s.match(THUMA_RE);
       if (tHits) {
         thumaCount += tHits.length;
@@ -451,7 +493,13 @@ export function cleanBurmeseMarkdown(
         thinLines.push(lineNo);
       }
       const hmuMatches = s.match(HMU_WORD_RE);
-      if (hmuMatches) hmuWords.push(...hmuMatches);
+      if (hmuMatches) {
+        for (const w of hmuMatches) {
+          if (LEXICAL_HMU_RE.test(w)) continue;
+          if (lockedHmuTerms.some((term) => w.includes(term))) continue;
+          hmuWords.push(w);
+        }
+      }
       const haaMatches = s.match(HAA_TOPIC_RE);
       if (haaMatches) haaCount += haaMatches.length;
 
@@ -563,6 +611,7 @@ export function cleanBurmeseMarkdown(
   if (register === "modern") {
     score -= thumaCount * 3.0;
     score -= thinCount * 2.0;
+    score -= calqueCount * 3.0;
     score -= (literaryLeakCount + nominaliserCount + headingLeakCount) * 5.0;
     if (proseWords >= 150 && hmuPer100w > 2.2) {
       score -= Math.min(15.0, (hmuPer100w - 2.2) * 5.0);
@@ -581,12 +630,26 @@ export function cleanBurmeseMarkdown(
 
   // Glossary compliance check
   const activeGlossaryMissing: string[] = [];
+  const activeGlossaryHints: string[] = [];
   if (glossaryEntries.length > 0) {
     const checkScope = sourceText
       ? filterGlossaryForText(glossaryEntries, sourceText)
       : glossaryEntries;
     for (const g of checkScope) {
-      if (!cleaned.includes(g.my)) {
+      const isFlexibleKind =
+        g.kind === "person" || g.kind === "place" || g.kind === "other";
+      if (cleaned.includes(g.my)) {
+        continue;
+      }
+      if (isFlexibleKind) {
+        const myTokens = g.my
+          .split(/[\s()[\]“”"',။၊]+/)
+          .filter((tok) => (tok.match(/[\u1000-\u103F]/g)?.length ?? 0) >= 2);
+        const tokenMatched = myTokens.some((tok) => cleaned.includes(tok));
+        if (!tokenMatched) {
+          activeGlossaryHints.push(`${g.en} -> ${g.my}`);
+        }
+      } else {
         activeGlossaryMissing.push(`${g.en} -> ${g.my}`);
       }
     }
@@ -594,7 +657,14 @@ export function cleanBurmeseMarkdown(
       warnings.push({
         rule: "GLOSSARY.missing",
         line: 0,
-        detail: `Expected glossary translations missing from prose: ${activeGlossaryMissing.slice(0, 8).join(", ")}`,
+        detail: `Expected glossary concept(s) missing from prose: ${activeGlossaryMissing.slice(0, 8).join(", ")}`,
+      });
+    }
+    if (activeGlossaryHints.length > 0) {
+      warnings.push({
+        rule: "GLOSSARY.hint",
+        line: 0,
+        detail: `Optional person/place spelling reminder: ${activeGlossaryHints.slice(0, 6).join(", ")}`,
       });
     }
   }
@@ -614,6 +684,7 @@ export function cleanBurmeseMarkdown(
       !s ||
       s.startsWith("#") ||
       s.startsWith("![") ||
+      /^\[\[IMG:/i.test(s) ||
       s.startsWith("|") ||
       s.startsWith("<!--")
     ) {
@@ -664,6 +735,98 @@ export function cleanBurmeseMarkdown(
     hardFails,
     warnings,
     activeGlossaryMissing,
+    activeGlossaryHints,
     untranslatedLines,
   };
+}
+
+const CANDIDATE_STOPWORDS = new Set([
+  "The", "This", "That", "These", "Those", "What", "When", "Where", "Why", "How",
+  "While", "After", "Before", "During", "Because", "However", "Although", "Though",
+  "Since", "Until", "Unless", "Meanwhile", "Furthermore", "Moreover", "Instead",
+  "Chapter", "Section", "Part", "Book", "Introduction", "Conclusion", "Epilogue",
+  "Preface", "Foreword", "Acknowledgments", "Contents", "Index", "About", "Author",
+  "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+  "January", "February", "March", "April", "May", "June", "July", "August",
+  "September", "October", "November", "December", "First", "Second", "Third",
+  "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
+  "Some", "Many", "Most", "Every", "Each", "Here", "There", "Then", "They",
+  "Their", "Them", "Your", "Yours", "Our", "Ours", "With", "From", "Into",
+  "Over", "Under", "Like", "Just", "Only", "Even", "Still", "Also", "Well",
+  "Now", "But", "And", "For", "Nor", "Yet", "Not", "Yes", "All", "Any",
+  "She", "His", "Her", "Him", "Its", "You", "Who", "Whom", "Whose", "Which",
+  "Such", "More", "Much", "Very", "Other", "Another", "Back", "Once", "Soon",
+]);
+
+export function extractCandidateTerms(
+  text: string,
+  existingEntries: GlossaryEntry[] = [],
+  limit = 24
+): Array<{ term: string; count: number }> {
+  if (!text) return [];
+  const existingSet = new Set(
+    existingEntries.map((g) => g.en.trim().toLowerCase()).filter(Boolean)
+  );
+
+  // Remove code blocks, URLs, markdown image tags, and comments
+  const cleaned = text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/https?:\/\/\S+/g, " ");
+
+  const counts = new Map<string, number>();
+
+  // 1. Multi-word capitalized phrases / proper names (e.g. "Daniel Sahl", "B. F. Skinner", "Scarcity Loop")
+  const multiRe =
+    /\b([A-Z][a-zA-Z’'-]+(?:\s+(?:of|the|and|for|de|von|van|[A-Z]\.?|[A-Z][a-zA-Z’'-]+)){1,3})\b/g;
+  for (const m of cleaned.matchAll(multiRe)) {
+    const raw = (m[1] ?? "").replace(/[’']s$/i, "").trim();
+    const parts = raw.split(/\s+/);
+    if (parts.length < 2) continue;
+    if (parts[0] && CANDIDATE_STOPWORDS.has(parts[0])) continue;
+    if (parts[parts.length - 1] && ["of", "the", "and", "for"].includes(parts[parts.length - 1]!.toLowerCase())) {
+      continue;
+    }
+    counts.set(raw, (counts.get(raw) ?? 0) + 1);
+  }
+
+  // 2. Recurring standalone capitalized proper names (skip obvious sentence starts)
+  const singleRe = /(?:^|[^.!?\n]\s+)\b([A-Z][a-z]{2,}(?:[’']s)?)\b/g;
+  for (const m of cleaned.matchAll(singleRe)) {
+    const raw = (m[1] ?? "").replace(/[’']s$/i, "").trim();
+    if (!raw || CANDIDATE_STOPWORDS.has(raw)) continue;
+    counts.set(raw, (counts.get(raw) ?? 0) + 1);
+  }
+
+  const results: Array<{ term: string; count: number; score: number }> = [];
+  for (const [term, count] of counts.entries()) {
+    const lower = term.toLowerCase();
+    if (existingSet.has(lower)) continue;
+    const isMulti = term.includes(" ");
+    if (!isMulti && count < 2) continue;
+    // Skip single-word duplicate of a stronger multi-word phrase if count <= multi count
+    let shadowedByMulti = false;
+    if (!isMulti) {
+      for (const [other, otherCnt] of counts.entries()) {
+        if (
+          other.includes(" ") &&
+          other.toLowerCase().split(/\s+/).includes(lower) &&
+          otherCnt >= Math.max(1, Math.floor(count / 2))
+        ) {
+          shadowedByMulti = true;
+          break;
+        }
+      }
+    }
+    if (shadowedByMulti) continue;
+    results.push({
+      term,
+      count,
+      score: count * (isMulti ? 2.5 : 1),
+    });
+  }
+
+  results.sort((a, b) => b.score - a.score || b.count - a.count || a.term.localeCompare(b.term));
+  return results.slice(0, limit).map(({ term, count }) => ({ term, count }));
 }

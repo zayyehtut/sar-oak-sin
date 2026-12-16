@@ -8,6 +8,7 @@ import {
   chunks,
   glossaryTerms,
   pendingUploads,
+  readerNotes,
   type AssetRow,
   type BookFormat,
   type BookRegister,
@@ -18,8 +19,12 @@ import {
   type ChunkRow,
   type ChunkStatus,
   type CoverPalette,
+  type GlossaryTermKind,
   type GlossaryTermRow,
   type PendingUploadRow,
+  type ReaderNoteRow,
+  type ReaderNoteStatus,
+  type ReaderNoteType,
 } from "./schema";
 
 export interface ChapterSummary {
@@ -357,6 +362,7 @@ export async function upsertGlossaryTerm(
     bookId: string;
     enTerm: string;
     myTerm: string;
+    kind?: GlossaryTermKind;
     notes: string;
     firstChapter: number | null;
   }
@@ -379,6 +385,7 @@ export async function upsertGlossaryTerm(
       .set({
         enTerm: input.enTerm,
         myTerm: input.myTerm,
+        ...(input.kind ? { kind: input.kind } : {}),
         notes: input.notes,
         updatedAt: now,
       })
@@ -394,6 +401,7 @@ export async function upsertGlossaryTerm(
       bookId: input.bookId,
       enTerm: input.enTerm,
       myTerm: input.myTerm,
+      kind: input.kind ?? "concept",
       notes: input.notes,
       firstChapter: input.firstChapter,
       updatedAt: now,
@@ -553,7 +561,8 @@ export async function getStorageTotals(
           coalesce(pg_total_relation_size('public.chunks'), 0) +
           coalesce(pg_total_relation_size('public.glossary_terms'), 0) +
           coalesce(pg_total_relation_size('public.assets'), 0) +
-          coalesce(pg_total_relation_size('public.pending_uploads'), 0)
+          coalesce(pg_total_relation_size('public.pending_uploads'), 0) +
+          coalesce(pg_total_relation_size('public.reader_notes'), 0)
         )::bigint AS app_bytes`
     );
     const first = extractExecuteRows<{ db_bytes: string | number; app_bytes: string | number }>(
@@ -618,4 +627,142 @@ export async function getStorageTotals(
     activeRawBooks: Number(ownerRawAgg?.activeRaw ?? 0),
     completedWithSources: Number(completedFirst?.cnt ?? 0),
   };
+}
+
+export async function listReaderNotes(
+  db: AppDb,
+  bookId: string,
+  opts?: { chapterIndex?: number; status?: ReaderNoteStatus | "all" }
+): Promise<ReaderNoteRow[]> {
+  const conditions = [eq(readerNotes.bookId, bookId)];
+  if (opts?.chapterIndex !== undefined) {
+    conditions.push(eq(readerNotes.chapterIndex, opts.chapterIndex));
+  }
+  if (opts?.status && opts.status !== "all") {
+    conditions.push(eq(readerNotes.status, opts.status));
+  }
+  return db
+    .select()
+    .from(readerNotes)
+    .where(and(...conditions))
+    .orderBy(desc(readerNotes.createdAt));
+}
+
+export async function countOpenReaderNotesByBook(
+  db: AppDb,
+  bookIds: string[]
+): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  if (bookIds.length === 0) return map;
+  const rows = await db
+    .select({
+      bookId: readerNotes.bookId,
+      cnt: sql<number>`count(*)::int`,
+    })
+    .from(readerNotes)
+    .where(and(inArray(readerNotes.bookId, bookIds), eq(readerNotes.status, "open")))
+    .groupBy(readerNotes.bookId);
+
+  for (const row of rows) {
+    map.set(row.bookId, Number(row.cnt ?? 0));
+  }
+  return map;
+}
+
+export async function getReaderNote(
+  db: AppDb,
+  bookId: string,
+  noteId: string
+): Promise<ReaderNoteRow | null> {
+  const [row] = await db
+    .select()
+    .from(readerNotes)
+    .where(and(eq(readerNotes.bookId, bookId), eq(readerNotes.id, noteId)))
+    .limit(1);
+  return row ?? null;
+}
+
+export async function createReaderNote(
+  db: AppDb,
+  input: {
+    id: string;
+    bookId: string;
+    chapterIndex: number;
+    selectedText: string;
+    contextSnippet: string;
+    noteType: ReaderNoteType;
+    comment: string;
+  }
+): Promise<ReaderNoteRow> {
+  const [inserted] = await db
+    .insert(readerNotes)
+    .values({
+      id: input.id,
+      bookId: input.bookId,
+      chapterIndex: input.chapterIndex,
+      selectedText: input.selectedText,
+      contextSnippet: input.contextSnippet,
+      noteType: input.noteType,
+      comment: input.comment,
+      status: "open",
+      createdAt: new Date(),
+    })
+    .returning();
+  return inserted!;
+}
+
+export async function updateReaderNote(
+  db: AppDb,
+  bookId: string,
+  noteId: string,
+  patch: {
+    status?: ReaderNoteStatus;
+    noteType?: ReaderNoteType;
+    comment?: string;
+    resolutionNote?: string | null;
+    resolvedAt?: Date | null;
+  }
+): Promise<ReaderNoteRow | null> {
+  const [updated] = await db
+    .update(readerNotes)
+    .set(patch)
+    .where(and(eq(readerNotes.bookId, bookId), eq(readerNotes.id, noteId)))
+    .returning();
+  return updated ?? null;
+}
+
+export async function resolveReaderNotes(
+  db: AppDb,
+  bookId: string,
+  items: Array<{ id: string; resolutionNote?: string }>
+): Promise<number> {
+  let count = 0;
+  const now = new Date();
+  for (const item of items) {
+    const id = item.id.trim();
+    if (!id) continue;
+    const updated = await db
+      .update(readerNotes)
+      .set({
+        status: "applied",
+        resolutionNote: item.resolutionNote?.trim() || null,
+        resolvedAt: now,
+      })
+      .where(and(eq(readerNotes.bookId, bookId), eq(readerNotes.id, id)))
+      .returning({ id: readerNotes.id });
+    if (updated.length > 0) count += 1;
+  }
+  return count;
+}
+
+export async function deleteReaderNote(
+  db: AppDb,
+  bookId: string,
+  noteId: string
+): Promise<boolean> {
+  const deleted = await db
+    .delete(readerNotes)
+    .where(and(eq(readerNotes.bookId, bookId), eq(readerNotes.id, noteId)))
+    .returning({ id: readerNotes.id });
+  return deleted.length > 0;
 }
