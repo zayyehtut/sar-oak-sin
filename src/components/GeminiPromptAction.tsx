@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, ExternalLink, Sparkles } from "lucide-react";
+import { Check, Copy, ExternalLink } from "lucide-react";
+import { copyToClipboard } from "@/lib/clipboard";
 import { useUiLang } from "@/lib/i18n";
 
 export interface GeminiPromptActionProps {
@@ -9,26 +10,9 @@ export interface GeminiPromptActionProps {
   label?: string;
   compact?: boolean;
   variant?: "primary" | "secondary";
+  showOpenGemini?: boolean;
   className?: string;
-}
-
-function fallbackCopyText(text: string): boolean {
-  try {
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.setAttribute("readonly", "");
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    textarea.style.pointerEvents = "none";
-    document.body.appendChild(textarea);
-    textarea.focus();
-    textarea.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(textarea);
-    return ok;
-  } catch {
-    return false;
-  }
+  onCopied?: () => void;
 }
 
 export function GeminiPromptAction({
@@ -36,7 +20,9 @@ export function GeminiPromptAction({
   label,
   compact = false,
   variant = "secondary",
+  showOpenGemini = true,
   className = "",
+  onCopied,
 }: GeminiPromptActionProps) {
   const { t } = useUiLang();
   const [copied, setCopied] = useState(false);
@@ -45,28 +31,18 @@ export function GeminiPromptAction({
 
   async function handleCopy() {
     if (!prompt) return;
-    let success = false;
-    try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(prompt);
-        success = true;
-      }
-    } catch {
-      success = false;
-    }
-    if (!success) {
-      success = fallbackCopyText(prompt);
-    }
-    if (success) {
+    const ok = await copyToClipboard(prompt);
+    if (ok) {
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2600);
+      onCopied?.();
+      window.setTimeout(() => setCopied(false), 2400);
     }
   }
 
   const buttonClasses =
     variant === "primary"
-      ? "bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-strong)] shadow-sm"
-      : "border border-[var(--shelf-border)] bg-[var(--card-bg)] text-[var(--ink)] hover:bg-[var(--paper-muted)]";
+      ? "btn-contrast"
+      : "border border-[var(--border)] bg-[var(--bg-card)] text-[var(--ink)] hover:bg-[var(--bg-view)] transition-colors duration-150";
 
   return (
     <div
@@ -77,30 +53,31 @@ export function GeminiPromptAction({
       <button
         type="button"
         onClick={handleCopy}
-        className={`inline-flex items-center gap-1.5 rounded-xl font-medium transition ${
-          compact ? "px-2.5 py-1.5" : "px-3.5 py-2.5"
+        className={`inline-flex items-center gap-1.5 rounded-lg font-medium ${
+          compact ? "px-2.5 py-1.5 text-xs" : "px-3.5 py-2 text-sm"
         } ${buttonClasses}`}
       >
         {copied ? (
-          <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-300" />
+          <Check className="h-3.5 w-3.5 text-[var(--status-ok-ink)]" />
         ) : (
-          <Sparkles className="h-3.5 w-3.5 text-[var(--gold)]" />
+          <Copy className="h-3.5 w-3.5 opacity-75" />
         )}
         <span>{copied ? t.copiedPrompt : label ?? t.copyGeminiPrompt}</span>
-        {!copied ? <Copy className="h-3 w-3 opacity-60" /> : null}
       </button>
 
-      <a
-        href="https://gemini.google.com/app"
-        target="_blank"
-        rel="noopener noreferrer"
-        className={`inline-flex items-center gap-1 rounded-xl border border-[var(--shelf-border)] bg-[var(--paper-muted)]/60 font-medium text-[var(--muted)] transition hover:text-[var(--ink)] hover:bg-[var(--paper-muted)] ${
-          compact ? "px-2.5 py-1.5" : "px-3 py-2.5"
-        }`}
-      >
-        <span>{t.openGemini}</span>
-        <ExternalLink className="h-3 w-3" />
-      </a>
+      {showOpenGemini ? (
+        <a
+          href="https://gemini.google.com/app"
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg-view)] font-medium text-[var(--ink-secondary)] transition-colors duration-150 hover:text-[var(--ink)] ${
+            compact ? "px-2.5 py-1.5 text-xs" : "px-3 py-2 text-sm"
+          }`}
+        >
+          <span>{t.openGemini}</span>
+          <ExternalLink className="h-3 w-3 opacity-70" />
+        </a>
+      ) : null}
     </div>
   );
 }

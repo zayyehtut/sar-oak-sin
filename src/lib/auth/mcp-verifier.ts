@@ -1,5 +1,6 @@
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { checkEmailAccess } from "@/lib/auth/access";
 import { getConfig, type AppConfig } from "@/lib/config";
 
 interface CachedUserInfo {
@@ -50,6 +51,7 @@ export interface VerifierDeps {
   fetchImpl?: typeof fetch;
   cache?: BoundedUserInfoCache;
   nowMs?: () => number;
+  isEmailAllowed?: (email: string) => Promise<boolean>;
 }
 
 const globalCache = new BoundedUserInfoCache();
@@ -222,8 +224,11 @@ export function createMcpTokenVerifier(
       console.warn("[mcp-auth] Rejected token: missing or unverified email");
       return undefined;
     }
-    if (cfg.ownerEmails.size > 0 && !cfg.ownerEmails.has(userInfo.email)) {
-      console.warn("[mcp-auth] Rejected token: email not in ALLOWED_EMAILS");
+    const allowed = deps.isEmailAllowed
+      ? await deps.isEmailAllowed(userInfo.email)
+      : (await checkEmailAccess(userInfo.email, cfg)).allowed;
+    if (!allowed) {
+      console.warn("[mcp-auth] Rejected token: email not authorized");
       return undefined;
     }
 

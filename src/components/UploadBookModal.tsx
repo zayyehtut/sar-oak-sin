@@ -1,8 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, BookUp, FileText, Loader2, UploadCloud, X } from "lucide-react";
+import { AlertCircle, FileText, Loader2, UploadCloud, X } from "lucide-react";
 import type { BookRegister } from "@/db/schema";
 import { useUiLang } from "@/lib/i18n";
 
@@ -48,7 +48,7 @@ function putFileWithProgress(
 
 export function UploadBookModal({ open, onClose }: UploadBookModalProps) {
   const router = useRouter();
-  const { t } = useUiLang();
+  const { lang, t } = useUiLang();
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const [file, setFile] = useState<File | null>(null);
@@ -58,6 +58,26 @@ export function UploadBookModal({ open, onClose }: UploadBookModalProps) {
   const [progressPct, setProgressPct] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const handleClose = useCallback(() => {
+    if (stage !== "idle") return;
+    setFile(null);
+    setDragging(false);
+    setProgressPct(0);
+    setErrorMsg(null);
+    onClose();
+  }, [onClose, stage]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        handleClose();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, handleClose]);
+
   if (!open) return null;
 
   function pickFile(candidate: File | null) {
@@ -65,11 +85,19 @@ export function UploadBookModal({ open, onClose }: UploadBookModalProps) {
     if (!candidate) return;
     const lower = candidate.name.toLowerCase();
     if (!lower.endsWith(".epub") && !lower.endsWith(".pdf")) {
-      setErrorMsg("DRM-free .epub သို့မဟုတ် .pdf ဖိုင်သာ တင်နိုင်ပါသည်။");
+      setErrorMsg(
+        lang === "my"
+          ? "DRM-free .epub သို့မဟုတ် .pdf ဖိုင်သာ တင်နိုင်ပါသည်။"
+          : "Only DRM-free .epub or .pdf files are supported."
+      );
       return;
     }
     if (candidate.size === 0 || candidate.size > MAX_UPLOAD_BYTES) {
-      setErrorMsg("ဖိုင်အရွယ်အစား 40 MB ထက် မကျော်ရပါ။");
+      setErrorMsg(
+        lang === "my"
+          ? "ဖိုင်အရွယ်အစား 40 MB ထက် မကျော်ရပါ။"
+          : "File size must be 40 MB or smaller."
+      );
       return;
     }
     setFile(candidate);
@@ -98,7 +126,12 @@ export function UploadBookModal({ open, onClose }: UploadBookModalProps) {
         detail?: string;
       };
 
-      if (!presignRes.ok || !presignJson.bookId || !presignJson.blobKey || !presignJson.upload) {
+      if (
+        !presignRes.ok ||
+        !presignJson.bookId ||
+        !presignJson.blobKey ||
+        !presignJson.upload
+      ) {
         throw new Error(presignJson.detail ?? "Upload presign failed");
       }
 
@@ -129,6 +162,9 @@ export function UploadBookModal({ open, onClose }: UploadBookModalProps) {
         throw new Error(completeJson.detail ?? "Book processing failed");
       }
 
+      setStage("idle");
+      setFile(null);
+      setProgressPct(0);
       onClose();
       router.push(completeJson.bookUrl);
       router.refresh();
@@ -136,41 +172,42 @@ export function UploadBookModal({ open, onClose }: UploadBookModalProps) {
       setStage("idle");
       setProgressPct(0);
       setErrorMsg(
-        err instanceof Error ? err.message : "စာအုပ်တင်ရာတွင် အခက်အခဲ ဖြစ်ပေါ်နေပါသည်။"
+        err instanceof Error
+          ? err.message
+          : lang === "my"
+            ? "စာအုပ်တင်ရာတွင် အခက်အခဲ ဖြစ်ပေါ်နေပါသည်။"
+            : "Failed to upload book."
       );
     }
   }
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
-      onClick={() => (stage === "idle" ? onClose() : undefined)}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 sm:p-4"
+      onClick={handleClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t.uploadTitle}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-3xl border border-[var(--shelf-border)] bg-[var(--card-bg)] p-6 sm:p-7 shadow-2xl"
+        className="w-full max-w-lg rounded-t-2xl sm:rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-5 sm:p-6 shadow-xl"
       >
         <div className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-strong)]">
-              <BookUp className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold text-[var(--ink)]">{t.uploadTitle}</h2>
-              <p className="text-xs text-[var(--muted)] mt-0.5">{t.uploadDesc}</p>
-            </div>
+          <div>
+            <h2 className="text-lg font-semibold text-[var(--ink)]">{t.uploadTitle}</h2>
+            <p className="mt-1 text-xs text-[var(--ink-muted)] leading-relaxed">
+              {t.uploadDesc}
+            </p>
           </div>
           {stage === "idle" ? (
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               aria-label="Close upload modal"
-              className="rounded-xl p-1.5 text-[var(--muted)] hover:bg-[var(--paper-muted)] hover:text-[var(--ink)]"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-muted)] transition-colors duration-150 hover:bg-[var(--bg-view)] hover:text-[var(--ink)]"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" />
             </button>
           ) : null}
         </div>
@@ -189,10 +226,10 @@ export function UploadBookModal({ open, onClose }: UploadBookModalProps) {
             pickFile(dropped);
           }}
           onClick={() => (stage === "idle" ? inputRef.current?.click() : undefined)}
-          className={`mt-5 rounded-2xl border-2 border-dashed p-6 text-center transition ${
+          className={`mt-4 cursor-pointer rounded-lg border border-dashed p-6 text-center transition-colors duration-150 ${
             dragging
-              ? "border-[var(--accent)] bg-[var(--accent-soft)]/50"
-              : "border-[var(--shelf-border)] bg-[var(--paper-muted)]/45 hover:bg-[var(--paper-muted)]"
+              ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+              : "border-[var(--border-strong)] bg-[var(--bg-view)] hover:bg-[var(--bg-window)]"
           }`}
         >
           <input
@@ -203,40 +240,40 @@ export function UploadBookModal({ open, onClose }: UploadBookModalProps) {
             onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
           />
           {file ? (
-            <div className="flex flex-col items-center gap-2">
-              <FileText className="h-8 w-8 text-[var(--accent)]" />
-              <p className="text-sm font-semibold text-[var(--ink)] break-all">
+            <div className="flex flex-col items-center gap-1.5">
+              <FileText className="h-7 w-7 text-[var(--accent)]" />
+              <p className="text-sm font-medium text-[var(--ink)] break-all">
                 {file.name}
               </p>
-              <p className="text-xs text-[var(--muted)]">
+              <p className="text-xs text-[var(--ink-muted)]">
                 {(file.size / (1024 * 1024)).toFixed(2)} MB
               </p>
             </div>
           ) : (
-            <div className="flex flex-col items-center gap-2">
-              <UploadCloud className="h-8 w-8 text-[var(--accent)]" />
-              <p className="text-sm font-semibold text-[var(--ink)]">
+            <div className="flex flex-col items-center gap-1.5">
+              <UploadCloud className="h-7 w-7 text-[var(--ink-muted)]" />
+              <p className="text-sm font-medium text-[var(--ink)]">
                 {t.chooseFileBtn}
               </p>
-              <p className="text-xs text-[var(--muted)]">EPUB / Digital PDF · Max 40 MB</p>
+              <p className="text-xs text-[var(--ink-muted)]">EPUB / Digital PDF · Max 40 MB</p>
             </div>
           )}
         </div>
 
         {/* Register Selector */}
-        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
           <button
             type="button"
             disabled={stage !== "idle"}
             onClick={() => setRegister("modern")}
-            className={`rounded-2xl border p-3.5 text-left transition ${
+            className={`rounded-lg border p-3 text-left transition-colors duration-150 ${
               register === "modern"
-                ? "border-[var(--accent)] bg-[var(--accent-soft)]/60"
-                : "border-[var(--shelf-border)] bg-[var(--paper-bg)] hover:bg-[var(--paper-muted)]"
+                ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                : "border-[var(--border)] bg-[var(--bg-window)] hover:bg-[var(--bg-view)]"
             }`}
           >
-            <p className="text-xs font-bold text-[var(--ink)]">{t.registerModern}</p>
-            <p className="mt-1 text-[11px] text-[var(--muted)] leading-relaxed">
+            <p className="text-xs font-semibold text-[var(--ink)]">{t.registerModern}</p>
+            <p className="mt-1 text-[11px] text-[var(--ink-muted)] leading-relaxed">
               {t.registerModernHint}
             </p>
           </button>
@@ -244,14 +281,14 @@ export function UploadBookModal({ open, onClose }: UploadBookModalProps) {
             type="button"
             disabled={stage !== "idle"}
             onClick={() => setRegister("literary")}
-            className={`rounded-2xl border p-3.5 text-left transition ${
+            className={`rounded-lg border p-3 text-left transition-colors duration-150 ${
               register === "literary"
-                ? "border-[var(--accent)] bg-[var(--accent-soft)]/60"
-                : "border-[var(--shelf-border)] bg-[var(--paper-bg)] hover:bg-[var(--paper-muted)]"
+                ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                : "border-[var(--border)] bg-[var(--bg-window)] hover:bg-[var(--bg-view)]"
             }`}
           >
-            <p className="text-xs font-bold text-[var(--ink)]">{t.registerLiterary}</p>
-            <p className="mt-1 text-[11px] text-[var(--muted)] leading-relaxed">
+            <p className="text-xs font-semibold text-[var(--ink)]">{t.registerLiterary}</p>
+            <p className="mt-1 text-[11px] text-[var(--ink-muted)] leading-relaxed">
               {t.registerLiteraryHint}
             </p>
           </button>
@@ -259,7 +296,7 @@ export function UploadBookModal({ open, onClose }: UploadBookModalProps) {
 
         {/* Progress Bar */}
         {stage !== "idle" ? (
-          <div className="mt-5 space-y-2 rounded-2xl bg-[var(--paper-muted)] p-4">
+          <div className="mt-4 space-y-2 rounded-lg border border-[var(--border)] bg-[var(--bg-view)] p-3.5">
             <div className="flex items-center justify-between text-xs font-medium text-[var(--ink)]">
               <span className="flex items-center gap-2">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
@@ -267,7 +304,7 @@ export function UploadBookModal({ open, onClose }: UploadBookModalProps) {
               </span>
               <span>{stage === "uploading" ? `${progressPct}%` : "..."}</span>
             </div>
-            <div className="h-2 overflow-hidden rounded-full bg-[var(--shelf-border)]">
+            <div className="h-1.5 overflow-hidden rounded-full bg-[var(--border)]">
               <div
                 className="h-full rounded-full bg-[var(--accent)] transition-all duration-200"
                 style={{
@@ -281,7 +318,7 @@ export function UploadBookModal({ open, onClose }: UploadBookModalProps) {
         {errorMsg ? (
           <div
             role="alert"
-            className="mt-4 flex items-start gap-2 rounded-2xl border border-red-300/60 bg-red-500/10 px-3.5 py-3 text-xs text-red-700 dark:text-red-300"
+            className="mt-4 flex items-start gap-2 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-3 text-xs text-[var(--status-danger-ink)]"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{errorMsg}</span>
@@ -289,12 +326,12 @@ export function UploadBookModal({ open, onClose }: UploadBookModalProps) {
         ) : null}
 
         {/* Actions */}
-        <div className="mt-6 flex items-center justify-end gap-2.5">
+        <div className="mt-5 flex items-center justify-end gap-2">
           <button
             type="button"
             disabled={stage !== "idle"}
-            onClick={onClose}
-            className="rounded-xl px-4 py-2.5 text-sm font-medium text-[var(--muted)] hover:bg-[var(--paper-muted)] hover:text-[var(--ink)] disabled:opacity-50"
+            onClick={handleClose}
+            className="btn-ghost rounded-lg px-4 py-2 text-sm font-medium text-[var(--ink-muted)] disabled:opacity-50"
           >
             {t.cancelBtn}
           </button>
@@ -302,7 +339,7 @@ export function UploadBookModal({ open, onClose }: UploadBookModalProps) {
             type="button"
             disabled={!file || stage !== "idle"}
             onClick={handleStartUpload}
-            className="rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[var(--accent-contrast)] shadow-sm transition hover:bg-[var(--accent-strong)] disabled:opacity-50"
+            className="btn-contrast rounded-lg px-5 py-2 text-sm font-semibold disabled:opacity-45"
           >
             {t.uploadBtn}
           </button>

@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { ReaderClient } from "@/components/ReaderClient";
-import { getOwnerSession } from "@/lib/auth/server";
+import { getAuthResult } from "@/lib/auth/server";
 import { getConfig } from "@/lib/config";
 import { InvalidStateError, NotFoundError } from "@/lib/errors";
 import { renderSafeMarkdown } from "@/lib/markdown";
@@ -12,12 +12,16 @@ type PageProps = { params: Promise<{ bookId: string; chapter: string }> };
 
 export default async function ReaderPage({ params }: PageProps) {
   const { bookId, chapter } = await params;
-  const session = await getOwnerSession();
-  if (!session) {
+  const auth = await getAuthResult();
+  if (auth.status === "not_invited") {
+    redirect("/auth/sign-in?unauthorized=1");
+  }
+  if (auth.status === "unauthenticated") {
     redirect(
       `/auth/sign-in?next=${encodeURIComponent(`/read/${bookId}/${chapter}`)}`
     );
   }
+  const session = auth.session;
 
   if (!/^\d+$/.test(chapter)) {
     notFound();

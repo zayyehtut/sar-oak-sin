@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { ShieldCheck, AlertCircle, RefreshCw, Check, X } from "lucide-react";
+import { AlertCircle, Check, Lock, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { authClient } from "@/lib/auth/client";
 
 const noopSubscribe = () => () => {};
@@ -11,6 +11,12 @@ interface ClientMeta {
   client_name?: string;
   client_uri?: string;
   redirect_uris?: string[];
+}
+
+interface AccessApiPayload {
+  status: "authorized" | "not_invited" | "unauthenticated";
+  email: string | null;
+  isAdmin: boolean;
 }
 
 function safeHost(rawUrl: string | undefined): string | null {
@@ -58,6 +64,7 @@ export default function ConsentPage() {
   const [busy, setBusy] = useState(false);
   const [client, setClient] = useState<ClientMeta | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [notInvited, setNotInvited] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -73,8 +80,9 @@ export default function ConsentPage() {
       }
 
       try {
-        const [sessionRes, clientRes] = await Promise.all([
+        const [sessionRes, accessRes, clientRes] = await Promise.all([
           authClient.getSession(),
+          fetch("/api/auth/access", { cache: "no-store" }).catch(() => null),
           clientId
             ? authClient.oauth2.publicClient({ query: { client_id: clientId } })
             : Promise.resolve({ data: null, error: null }),
@@ -82,11 +90,21 @@ export default function ConsentPage() {
 
         if (!active) return;
         const email = sessionRes?.data?.user?.email ?? null;
-        setUserEmail(email);
+        let accessData: AccessApiPayload | null = null;
+        if (accessRes && accessRes.ok) {
+          accessData = (await accessRes.json()) as AccessApiPayload;
+        }
 
-        if (!email) {
+        const resolvedEmail = accessData?.email ?? email;
+        setUserEmail(resolvedEmail);
+
+        if (!resolvedEmail) {
           router.replace(`/auth/sign-in${window.location.search}`);
           return;
+        }
+
+        if (accessData?.status === "not_invited") {
+          setNotInvited(true);
         }
 
         if (clientRes?.error) {
@@ -114,6 +132,7 @@ export default function ConsentPage() {
   }, [clientId, hasValidRequest, router]);
 
   async function handleDecision(accept: boolean) {
+    if (accept && notInvited) return;
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -151,86 +170,105 @@ export default function ConsentPage() {
     .filter((h): h is string => Boolean(h));
 
   return (
-    <main className="min-h-screen flex items-center justify-center px-4 py-10 bg-[var(--paper-bg)] text-[var(--ink)]">
-      <div className="w-full max-w-lg rounded-3xl border border-[var(--shelf-border)] bg-[var(--card-bg)] p-7 sm:p-9 shadow-[0_20px_50px_rgba(40,28,15,0.08)]">
+    <main className="min-h-dvh flex items-center justify-center px-4 py-10 bg-[var(--bg-window)] text-[var(--ink)]">
+      <div className="w-full max-w-lg rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-6 sm:p-8 shadow-sm">
         <div className="flex items-center gap-3 mb-5">
-          <div className="w-11 h-11 rounded-2xl bg-[var(--accent)] text-[var(--accent-contrast)] flex items-center justify-center">
+          <div className="w-10 h-10 rounded-lg border border-[var(--border)] bg-[var(--bg-view)] text-[var(--ink)] flex items-center justify-center">
             <ShieldCheck className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-xs font-semibold tracking-wider uppercase text-[var(--accent)]">
+            <p className="text-xs font-medium text-[var(--ink-muted)]">
               MCP OAuth ခွင့်ပြုချက်
             </p>
-            <h1 className="text-xl font-bold tracking-tight mt-0.5">
+            <h1 className="text-lg font-bold leading-snug mt-0.5">
               {client?.client_name ?? "Gemini Connector"} ကို ခွင့်ပြုမလား?
             </h1>
           </div>
         </div>
 
         {loading ? (
-          <div className="py-6 text-center text-sm text-[var(--muted)]">
+          <div className="py-6 text-center text-sm text-[var(--ink-muted)]">
             အသေးစိတ်အချက်အလက် ဖတ်နေပါသည်...
           </div>
         ) : missingSignedRequest ? (
-          <div role="alert" className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <div
+            role="alert"
+            className="rounded-lg border border-[var(--border)] bg-[var(--status-warn-bg)] p-4 text-sm text-[var(--status-warn-ink)]"
+          >
             တရားဝင် OAuth request မဟုတ်ပါ။ Gemini Custom Connectors စာမျက်နှာကနေ ချိတ်ဆက်ပေးပါ။
           </div>
         ) : (
           <>
-            <dl className="rounded-2xl border border-[var(--shelf-border)] bg-[var(--paper-muted)] p-4 text-xs sm:text-sm space-y-2.5 mb-5">
+            <dl className="rounded-lg border border-[var(--border)] bg-[var(--bg-view)] p-4 text-xs sm:text-sm space-y-2.5 mb-5">
               <div className="flex justify-between gap-3">
-                <dt className="text-[var(--muted)]">လက်ရှိ Google အကောင့်</dt>
+                <dt className="text-[var(--ink-muted)]">လက်ရှိ Google အကောင့်</dt>
                 <dd className="font-semibold text-right break-all">{userEmail ?? "—"}</dd>
               </div>
-              {clientHost && (
+              {clientHost ? (
                 <div className="flex justify-between gap-3">
-                  <dt className="text-[var(--muted)]">Client Host</dt>
+                  <dt className="text-[var(--ink-muted)]">Client Host</dt>
                   <dd className="font-mono text-xs text-right">{clientHost}</dd>
                 </div>
-              )}
-              {redirectHosts.length > 0 && (
+              ) : null}
+              {redirectHosts.length > 0 ? (
                 <div className="flex justify-between gap-3">
-                  <dt className="text-[var(--muted)]">Redirect Host</dt>
+                  <dt className="text-[var(--ink-muted)]">Redirect Host</dt>
                   <dd className="font-mono text-xs text-right">{redirectHosts.join(", ")}</dd>
                 </div>
-              )}
+              ) : null}
               <div className="flex justify-between gap-3">
-                <dt className="text-[var(--muted)]">ခွင့်ပြုချက် (Scopes)</dt>
+                <dt className="text-[var(--ink-muted)]">ခွင့်ပြုချက် (Scopes)</dt>
                 <dd className="font-mono text-xs text-right">{scope}</dd>
               </div>
-              {resource && (
+              {resource ? (
                 <div className="flex justify-between gap-3">
-                  <dt className="text-[var(--muted)]">MCP Resource</dt>
+                  <dt className="text-[var(--ink-muted)]">MCP Resource</dt>
                   <dd className="font-mono text-xs text-right break-all">{resource}</dd>
                 </div>
-              )}
+              ) : null}
             </dl>
 
-            {errorMsg && (
+            {notInvited ? (
               <div
                 role="alert"
-                className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800"
+                className="mb-4 flex items-start gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--status-warn-bg)] p-4 text-sm text-[var(--status-warn-ink)]"
+              >
+                <Lock className="w-4 h-4 mt-0.5 shrink-0" />
+                <div className="space-y-1">
+                  <p className="font-semibold">ဤ Google အကောင့်ကို မဖိတ်ကြားရသေးပါ</p>
+                  <p className="text-xs leading-relaxed opacity-90">
+                    Super Admin ထံမှ Invite ရရှိပြီးသော Google အကောင့်ဖြင့် ပြောင်းဝင်မှသာ
+                    Gemini နှင့် ချိတ်ဆက်နိုင်ပါမည်။
+                  </p>
+                </div>
+              </div>
+            ) : null}
+
+            {errorMsg ? (
+              <div
+                role="alert"
+                className="mb-4 flex items-start gap-2 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-3 text-sm text-[var(--status-danger-ink)]"
               >
                 <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
                 <span>{errorMsg}</span>
               </div>
-            )}
+            ) : null}
 
             <div className="grid grid-cols-2 gap-3 mb-3">
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => handleDecision(false)}
-                className="flex items-center justify-center gap-1.5 rounded-2xl border border-[var(--shelf-border)] px-4 py-3 text-sm font-medium text-[var(--ink)] hover:bg-[var(--paper-muted)] disabled:opacity-60"
+                className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] px-4 py-2.5 text-sm font-medium text-[var(--ink)] transition-colors duration-150 hover:bg-[var(--bg-view)] disabled:opacity-60"
               >
                 <X className="w-4 h-4" />
                 <span>ငြင်းမယ်</span>
               </button>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || notInvited}
                 onClick={() => handleDecision(true)}
-                className="flex items-center justify-center gap-1.5 rounded-2xl bg-[var(--accent)] px-4 py-3 text-sm font-semibold text-[var(--accent-contrast)] hover:opacity-95 disabled:opacity-60"
+                className="flex items-center justify-center gap-1.5 rounded-lg bg-[var(--contrast-bg)] px-4 py-2.5 text-sm font-semibold text-[var(--contrast-fg)] transition-colors duration-150 hover:opacity-90 disabled:opacity-45"
               >
                 <Check className="w-4 h-4" />
                 <span>{busy ? "ခဏစောင့်ပါ..." : "ခွင့်ပြုမယ်"}</span>
@@ -241,7 +279,7 @@ export default function ConsentPage() {
               type="button"
               disabled={busy}
               onClick={handleSwitchAccount}
-              className="w-full flex items-center justify-center gap-2 rounded-2xl border border-transparent py-2.5 text-xs font-medium text-[var(--muted)] hover:text-[var(--ink)]"
+              className="w-full flex items-center justify-center gap-2 rounded-lg py-2.5 text-xs font-medium text-[var(--ink-muted)] transition-colors duration-150 hover:bg-[var(--bg-view)] hover:text-[var(--ink)]"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>တခြား Google အကောင့် ပြောင်းသုံးမယ်</span>

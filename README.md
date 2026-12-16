@@ -8,17 +8,17 @@ Upload an `.epub` or digital `.pdf` in the web app, connect Gemini Web via OAuth
 
 ## Quick Start for Readers
 
-1. Sign in at **[sar-oak-sin.vercel.app](https://sar-oak-sin.vercel.app)** with an allowlisted Google account (`ALLOWED_EMAILS`).
+1. Sign in at **[sar-oak-sin.vercel.app](https://sar-oak-sin.vercel.app)** with an authorized Google account (Super Admin configured in `ALLOWED_EMAILS`, plus up to 2 invited friends added from Settings).
 2. Upload an `.epub` or text-based `.pdf` file on the shelf (up to 40 MB).
-3. Click **Download Gemini Skill (.zip)** in the app header (`GET /api/skill/download`). It packages [`skill/SKILL.md`](skill/SKILL.md) (with your live server URL filled in) and [`skill/references/burmese-craft.md`](skill/references/burmese-craft.md). Import that `.zip` as a Custom Skill in Gemini Web.
-4. Add `https://sar-oak-sin.vercel.app/mcp` as an MCP Connector in Gemini Web and authorize via OAuth (`/auth/consent`).
-5. For new books, ask Gemini to set up the book first (`start_book` `digest` -> `configure`) so it builds your Burmese summary, style guide, and starter glossary before translating Chapter 1. While reading, highlight any phrase to leave `glossary`, `style`, or `fix` notes for Gemini.
+3. Open Settings → **Connect Gemini Web** to download the clean **Skill (.zip)** (`GET /api/skill/download`, packaging [`skill/SKILL.md`](skill/SKILL.md) and [`skill/references/burmese-craft.md`](skill/references/burmese-craft.md)) and import it into Gemini Web.
+4. Add `https://sar-oak-sin.vercel.app/mcp` as a Custom Connector in Gemini Web and authorize with your invited Google account (`/auth/consent`).
+5. For new books, ask Gemini to set up the book first (`start_book` `digest` -> `configure`) so it builds your Burmese summary, style guide, and starter glossary before translating Chapter 1. While reading, use **Note Mode** (tap any paragraph) or highlight text to leave `glossary`, `style`, or `fix` notes for Gemini.
 
 ### မြန်မာလို အတိုချုံး (Usage in Burmese)
 
-1. [sar-oak-sin.vercel.app](https://sar-oak-sin.vercel.app) မှာ Allowlist ဝင်ထားတဲ့ Google Account နဲ့ Sign in ဝင်ပြီး EPUB သို့မဟုတ် PDF စာအုပ် တင်ပါ (40 MB အထိ)။
-2. ညာဘက်အပေါ်နားက **Download Gemini Skill (.zip)** ကို နှိပ်ဒေါင်းပြီး Gemini Web ထဲ Custom Skill အဖြစ် ထည့်ပါ (MCP Connector URL ကိုလည်း ချိတ်ထားပါ)။
-3. စာအုပ်အသစ်စရင် Gemini က စာအုပ်တစ်အုပ်လုံးကို အရင်လေ့လာပြီး Glossary နဲ့ Style ညှိပေးပါမယ်။ ဖတ်နေရင်း စိတ်ကြိုက်ပြင်ချင်တဲ့ စာကြောင်းကို Highlight ဆွဲပြီး မှတ်ချက်ပေးနိုင်ပါတယ်။
+1. [sar-oak-sin.vercel.app](https://sar-oak-sin.vercel.app) မှာ Super Admin သို့မဟုတ် ဖိတ်ကြားခံထားရတဲ့ Google Account (စုစုပေါင်း ၃ ဦးအထိ) နဲ့ Sign in ဝင်ပြီး EPUB သို့မဟုတ် PDF စာအုပ် တင်ပါ (40 MB အထိ)။
+2. Settings ထဲက **Connect Gemini Web** မှာ **Skill (.zip)** ကို ဒေါင်းပြီး Gemini Web ထဲ Custom Skill အဖြစ် ထည့်ပါ၊ MCP URL ကိုလည်း Connector မှာ ချိတ်ဆက်ပါ။
+3. စာအုပ်အသစ်စရင် Gemini က စာအုပ်တစ်အုပ်လုံးကို အရင်လေ့လာပြီး Glossary နဲ့ Style ညှိပေးပါမယ်။ စာဖတ်နေရင်း Note Mode နဲ့ စာပိုဒ်ကို တို့ထိပြီး (သို့မဟုတ် Highlight ဆွဲပြီး) မှတ်ချက်ပေးနိုင်ပါတယ်။
 
 ---
 
@@ -48,8 +48,8 @@ With `.env.example` defaults, the app runs against an embedded local database (`
 | `DATABASE_URL_UNPOOLED` | Migrations | Direct unpooled Neon Postgres URL used by `pnpm db:migrate` |
 | `NEON_AUTH_BASE_URL` | Prod / Auth | Managed Neon Auth base URL (`.../neondb/auth`) |
 | `NEON_AUTH_COOKIE_SECRET` | Prod / Auth | >=32-char cookie signing secret (`SESSION_SECRET` alias supported) |
-| `ALLOWED_EMAILS` | Prod / Auth | Comma-separated Google emails permitted in web UI, API, and `/mcp` |
-| `MCP_CONNECTOR_NAME` | Optional | Connector label injected into skill exports (default `SarOakSin`) |
+| `ALLOWED_EMAILS` | Prod / Auth | Super Admin Google email(s) permitted permanently & allowed to manage up to 2 friend invites |
+| `MCP_CONNECTOR_NAME` | Optional | Connector label used for prompt helpers (default `SarOakSin`) |
 | `MCP_ALLOWED_ORIGINS` | Optional | Comma-separated CORS origins (defaults to `https://gemini.google.com`) |
 | `DEV_AUTH_BYPASS` | Local dev only | `true` skips Neon Auth locally using `DEV_OWNER_EMAIL` |
 | `AWS_ENDPOINT_URL_S3` | Prod storage | S3-compatible / Neon Object Storage endpoint (omit locally to use `./var/blobs`) |
@@ -72,38 +72,39 @@ For developers and AI coding agents navigating the codebase:
 .
 ├── src/
 │   ├── app/
-│   │   ├── page.tsx                              # Bookshelf home (BookshelfGrid + Upload + Storage drawer)
+│   │   ├── page.tsx                              # Bookshelf home (BookshelfGrid + Upload + Settings drawer)
 │   │   ├── book/[bookId]/page.tsx                # Book overview, setup blueprint, chapters, glossary & notes
-│   │   ├── read/[bookId]/[chapter]/page.tsx      # Burmese chapter reader + highlight comments, lightbox & font prefs
-│   │   ├── auth/{sign-in,consent}/page.tsx       # Neon Auth login & OAuth MCP consent screen
+│   │   ├── read/[bookId]/[chapter]/page.tsx      # Burmese chapter reader + Tap-to-Note/selection, lightbox & Aa
+│   │   ├── auth/{sign-in,consent}/page.tsx       # Neon Auth login (with Invite-Only view) & MCP OAuth consent
 │   │   ├── mcp/route.ts                          # Streamable HTTP MCP endpoint + CORS & Bearer auth
 │   │   ├── .well-known/oauth-protected-resource/ # OAuth 2.0 Protected Resource metadata for Gemini Web
 │   │   └── api/
-│   │       ├── auth/[...path]/route.ts           # Neon Auth handler
+│   │       ├── admin/members/**                  # Super Admin invite management API (max 2 friend slots)
+│   │       ├── auth/{[...path],access}/route.ts  # Neon Auth handler & access status API
 │   │       ├── books/**                          # Book CRUD, setup PATCH, notes, chapters, glossary & archive
 │   │       ├── uploads/{presign,complete,local}/ # Direct/presigned EPUB & PDF upload pipeline
 │   │       ├── assets/[bookId]/[filename]/       # Authorized chapter diagram/image streaming
-│   │       ├── skill/download/route.ts           # Builds authenticated user's sar-oak-sin-skill.zip
+│   │       ├── skill/download/route.ts           # Packages standalone sar-oak-sin-skill.zip
 │   │       └── health/functions/route.ts         # Neon Function health proxy
-│   ├── components/                               # React client UI (Shelf, Reader, Highlight Notes, Upload modal)
+│   ├── components/                               # Readest-inspired React UI (Shelf, Detail, Reader/, Settings)
 │   ├── db/                                       # Drizzle schema, PGlite/Neon driver, repository & migrate.ts
 │   ├── lib/
-│   │   ├── auth/                                 # Neon Auth session + JWKS MCP JWT verifier + owner allowlist
+│   │   ├── auth/                                 # Unified Super Admin + DB invite checker, session & MCP JWT verifier
 │   │   ├── burmese/                              # Cleaner, deterministic fluency QA gates, reading time
 │   │   ├── epub/                                 # EPUB XML/HTML parser, image extractor & [[IMG:N]] chunker
 │   │   ├── pdf/                                  # unpdf digital PDF extractor, diagram extractor & heading detector
 │   │   ├── markdown.ts                           # remark + rehype-sanitize HTML renderer
 │   │   ├── storage/                              # S3 presign/put/get, local blob store & quota accounting
-│   │   ├── skill/archive.ts                      # Builds sar-oak-sin-skill.zip from skill/ + PUBLIC_BASE_URL
+│   │   ├── skill/archive.ts                      # Packages standalone skill/ into sar-oak-sin-skill.zip
 │   │   └── services/books.ts                     # Shared business logic used by both REST API and MCP tools
 │   ├── mcp/tools.ts                              # 7 MCP tools registered via mcp-handler
 │   └── proxy.ts                                  # Next.js 16 request proxy guarding /, /book/*, /read/*
-├── skill/                                        # Gemini Web skill source & Burmese translation craft guide
+├── skill/                                        # Standalone Gemini Web skill source & Burmese craft handbook
 ├── infra/functions/opscheck.ts                   # Neon edge/function health & DB probe
 ├── drizzle/                                      # SQL migrations generated by drizzle-kit
 ├── public/                                       # Self-hosted Noto Sans Myanmar fonts, icons, manifest & sw.js
 ├── tests/                                        # Vitest unit/integration suite + node:test opscheck suite
-└── legacy/antigravity-gdocs/                     # Archived v2.1 Antigravity + Google Docs local prototype
+└── legacy/antigravity-gdocs/                     # Archived v2.1 prototype (read-only historical reference)
 ```
 
 ### Database Schema (`src/db/schema.ts`)
@@ -114,13 +115,14 @@ For developers and AI coding agents navigating the codebase:
 4. `glossary_terms` — per-book unique `(book_id, lower(en_term))` -> `my_term`, tagged by `kind` (`concept` | `person` | `place` | `other`).
 5. `assets` — extracted chapter diagrams/images mapped to `assets/<filename>` in chapter Markdown.
 6. `pending_uploads` — short-lived upload tokens binding owner email, format, and expected size before ingestion.
-7. `reader_notes` — reader highlight feedback notes (`glossary` | `style` | `fix`) surfaced to Gemini until marked `applied`.
+7. `reader_notes` — reader feedback notes (`glossary` | `style` | `fix`) surfaced to Gemini until marked `applied`.
+8. `invited_members` — up to `MAX_INVITED_MEMBERS` (2) friend Google emails invited by the Super Admin.
 
 ---
 
 ## MCP Server Contract (`/mcp`)
 
-All MCP requests require a valid OAuth Bearer token verified via Neon Auth JWKS ([`src/lib/auth/mcp-verifier.ts`](src/lib/auth/mcp-verifier.ts)), whose email claim must appear in `ALLOWED_EMAILS`.
+All MCP requests require a valid OAuth Bearer token verified via Neon Auth JWKS ([`src/lib/auth/mcp-verifier.ts`](src/lib/auth/mcp-verifier.ts)) for either a Super Admin email (`ALLOWED_EMAILS`) or an active DB-invited friend email (`invited_members`).
 
 | Tool | Key Inputs | Purpose |
 | --- | --- | --- |
@@ -136,7 +138,7 @@ All MCP requests require a valid OAuth Bearer token verified via Neon Auth JWKS 
 
 ## Verification & Key Invariants
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) and pre-merge checks run all six gates:
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) and pre-merge checks run all five gates:
 
 ```bash
 pnpm typecheck
@@ -144,14 +146,12 @@ pnpm lint
 pnpm test
 pnpm test:opscheck
 pnpm build
-cmp -s skill/references/burmese-craft.md legacy/antigravity-gdocs/references/burmese-craft.md
 ```
 
 Architectural invariants to preserve when modifying code:
 
-- **Proxy auth boundary:** Route protection lives in [`src/proxy.ts`](src/proxy.ts) (Next.js 16 convention) backed by `@neon/auth`. API routes, `/api/skill/download`, and `/mcp` independently enforce session/JWT auth and `ALLOWED_EMAILS`.
-- **Skill ZIP tracing:** `/api/skill/download` reads `./skill/` via [`src/lib/skill/archive.ts`](src/lib/skill/archive.ts) and depends on `outputFileTracingIncludes` in [`next.config.ts`](next.config.ts).
-- **Burmese craft guide sync:** [`skill/references/burmese-craft.md`](skill/references/burmese-craft.md) and [`legacy/antigravity-gdocs/references/burmese-craft.md`](legacy/antigravity-gdocs/references/burmese-craft.md) must remain byte-identical.
+- **Proxy auth boundary:** Route protection lives in [`src/proxy.ts`](src/proxy.ts) (Next.js 16 convention) backed by `@neon/auth`. API routes, `/api/skill/download`, and `/mcp` independently enforce session/JWT identity via [`src/lib/auth/access.ts`](src/lib/auth/access.ts) (`ALLOWED_EMAILS` Super Admin + up to 2 invited accounts).
+- **Skill ZIP tracing:** `/api/skill/download` packages `./skill/` verbatim via [`src/lib/skill/archive.ts`](src/lib/skill/archive.ts) and depends on `outputFileTracingIncludes` in [`next.config.ts`](next.config.ts).
 - **Deterministic translation QA:** [`src/lib/burmese/fluency.ts`](src/lib/burmese/fluency.ts) validates register particles, spacing, completeness ratio, untranslated English blocks (`V8`), glossary matches, fenced code preservation, and `./assets/...` image links before marking chunks `verified`.
 - **Safe Markdown rendering:** Chapter and recap HTML always passes through `remark` + `rehype-sanitize` in [`src/lib/markdown.ts`](src/lib/markdown.ts).
 
@@ -160,3 +160,4 @@ Architectural invariants to preserve when modifying code:
 ## Legacy Prototype
 
 The original v2.1 local Antigravity + Google Docs + Python (`ebooklib`, `gdocs`, `gdrive`) prototype is preserved under [`legacy/antigravity-gdocs/`](legacy/antigravity-gdocs/README.md) and tagged in Git as `v2.1-antigravity-legacy` (branch `legacy/antigravity-gdocs`, commit `1d8c20b`).
+

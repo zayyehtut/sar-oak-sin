@@ -1,4 +1,5 @@
 import { createNeonAuth, type NeonAuth } from "@neon/auth/next/server";
+import { checkEmailAccess } from "@/lib/auth/access";
 import { assertAuthRuntimeConfigured, getConfig } from "@/lib/config";
 import { ForbiddenError } from "@/lib/errors";
 
@@ -6,7 +7,13 @@ export interface OwnerSession {
   email: string;
   name: string;
   isDevBypass: boolean;
+  isAdmin: boolean;
 }
+
+export type AuthCheckResult =
+  | { status: "authorized"; session: OwnerSession }
+  | { status: "unauthenticated" }
+  | { status: "not_invited"; email: string };
 
 const globalForAuth = globalThis as unknown as {
   __sarOakNeonAuth?: NeonAuth;
@@ -45,13 +52,17 @@ export function sanitizeNextPath(raw: string | null | undefined, fallback = "/")
   return trimmed;
 }
 
-export async function getOwnerSession(): Promise<OwnerSession | null> {
+export async function getAuthResult(): Promise<AuthCheckResult> {
   const cfg = getConfig();
   if (cfg.devAuthBypass) {
     return {
-      email: cfg.devOwnerEmail,
-      name: "Local Dev",
-      isDevBypass: true,
+      status: "authorized",
+      session: {
+        email: cfg.devOwnerEmail,
+        name: "Local Dev",
+        isDevBypass: true,
+        isAdmin: true,
+      },
     };
   }
 
@@ -61,23 +72,35 @@ export async function getOwnerSession(): Promise<OwnerSession | null> {
     const res = await auth.getSession();
     const user = res?.data?.user;
     if (!user?.email) {
-      return null;
+      return { status: "unauthenticated" };
     }
     const email = user.email.trim().toLowerCase();
     if (user.emailVerified === false) {
-      return null;
+      return { status: "unauthenticated" };
     }
-    if (cfg.ownerEmails.size > 0 && !cfg.ownerEmails.has(email)) {
-      return null;
+
+    const access = await checkEmailAccess(email, cfg);
+    if (!access.allowed) {
+      return { status: "not_invited", email };
     }
+
     return {
-      email,
-      name: user.name?.trim() || email,
-      isDevBypass: false,
+      status: "authorized",
+      session: {
+        email,
+        name: user.name?.trim() || email,
+        isDevBypass: false,
+        isAdmin: access.isAdmin,
+      },
     };
   } catch {
-    return null;
+    return { status: "unauthenticated" };
   }
+}
+
+export async function getOwnerSession(): Promise<OwnerSession | null> {
+  const result = await getAuthResult();
+  return result.status === "authorized" ? result.session : null;
 }
 
 export function assertSameOriginCsrf(request: Request): void {

@@ -1,8 +1,10 @@
 import { z } from "zod";
 
+export const MAX_INVITED_MEMBERS = 2;
+
 export const FREE_TIER_LIMITS = {
-  maxDbMb: 512,
-  maxObjectMb: 1024,
+  maxDbMb: 900,
+  maxObjectMb: 4096,
   maxActiveRawBooks: 5,
   maxUploadBytes: 40 * 1024 * 1024,
   warningRatio: 0.8,

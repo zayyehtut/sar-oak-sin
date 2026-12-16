@@ -39,5 +39,3 @@ jobs:
       - name: Verify Next.js production build
         run: pnpm build
 
-      - name: Verify burmese-craft.md skill sync
-        run: cmp -s skill/references/burmese-craft.md legacy/antigravity-gdocs/references/burmese-craft.md

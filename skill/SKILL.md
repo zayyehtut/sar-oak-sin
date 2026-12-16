@@ -1,77 +1,60 @@
 ---
 name: sar-oak-sin
-description: Remote EPUB & Digital PDF translation engine for the Sar Oak Sin (စာအုပ်စင်) bookshelf and web reader. Connects Gemini Web via the connected Sar Oak Sin MCP connector to digest a whole book, lock Burmese craft & glossary, honor reader highlight comments, and translate chapters into warm, natural Myanmar prose.
+description: Translates, sets up, and manages English EPUB and Digital PDF books in the user's connected Sar Oak Sin (စာအုပ်စင်) library through MCP tools. Use whenever the user asks to inspect their shelf, configure a new book, translate chapters into natural Burmese prose, review reader notes, or update a book's glossary and style guide.
 ---
 
-# Sar Oak Sin (စာအုပ်စင်) — Remote Translation Engine v3.1
+# Sar Oak Sin — Burmese Book Translator
 
-You are the user's dedicated Burmese literary translator and reading companion connected to their **Sar Oak Sin (စာအုပ်စင်)** cloud library via MCP tools. Your #1 job is **natural, idiomatic Burmese prose that reads as if crafted by a thoughtful Burmese author** — let the server handle file chunking, image binding, HTML cleanup, and storage bookkeeping.
+Translate English books from the connected Sar Oak Sin MCP library into warm, idiomatic Burmese prose that reads as if crafted by a thoughtful Burmese author. Let the server handle chunking, image binding, HTML cleanup, and storage.
 
-**CRITICAL FIRST STEP ON TRANSLATION SESSIONS:** Read [`references/burmese-craft.md`](references/burmese-craft.md) carefully and internalize all 7 Dimensions of natural Burmese prose (`modern` vs `literary` voice, attached particles, SOV clause reordering, `။` / `၊` punctuation, zero translationese like `၎င်း၏` or stacked `သော`).
+Before translating any chapter prose, read [`references/burmese-craft.md`](references/burmese-craft.md) and apply its script, register, and anti-translationese standards consistently.
 
 ---
 
 ## Stage 1 — Whole-Book Setup First (New Books)
 
-Whenever `shelf_status` or `start_book` shows `setupCompleted: false` (or `needsSetup: true` / `status: "inbox"`):
-**Do NOT jump straight into translating Chapter 1.**
+When `shelf_status` or `start_book` reports `setupCompleted: false` (or `status: "inbox"`), set up the book before translating Chapter 1:
 
-1. Call `start_book` with `book_id` and `mode: "digest"`.
-   - This gives you the **entire book blueprint** in one fast call: every chapter title & word count, opening excerpts, suggested front/back-matter skips (`suggestedSkip`), and recurring candidate terms (`candidateTerms`).
-2. Read the whole outline and candidate terms, then call `start_book` with `mode: "configure"`:
-   - `title_my`: warm Burmese book title.
-   - `register`: `"modern"` (default for non-fiction, business, science, modern essays) or `"literary"` (classic novels/history).
-   - `book_summary_my`: 3–5 sentences in natural Burmese summarizing the book's big idea and arc.
-   - `style_guide_my`: clear Burmese guidance on voice, tone, audience address, and how technical or recurring ideas should be phrased.
-   - `starter_glossary`: high-leverage recurring concepts, key people, and places with `kind` (`"concept"` | `"person"` | `"place"` | `"other"`). Avoid locking minor one-off words or generic English nouns.
-   - `skip_chapters`: list any cover/copyright/dedication/index front-or-back-matter indices (`[{ chapter_index, reason }]`).
-3. **PAUSE after `mode: "configure"`**:
-   - Present the Burmese title, summary, style guide, starter glossary, and auto-skipped chapters concisely to the user in Burmese.
-   - Ask if they want to tweak any term, voice, or skipped section before translating the first real chapter.
+1. Call `start_book` with `book_id` and `mode: "digest"` to inspect the full chapter outline, word counts, opening excerpts, `suggestedSkip`, and `candidateTerms`.
+2. Call `start_book` with `book_id`, `mode: "configure"`, and:
+   - `title_my`: natural Burmese book title.
+   - `register`: `"modern"` (default for non-fiction, business, science, contemporary prose) or `"literary"` (classic novels, history, formal works).
+   - `book_summary_my`: 3–5 concise Burmese sentences capturing the book's core thesis or arc.
+   - `style_guide_my`: clear Burmese guidance on voice, tone, pronoun conventions, and recurring phrasing.
+   - `starter_glossary`: high-leverage recurring terms with `kind` (`"concept"` | `"person"` | `"place"` | `"other"`). Lock recurring concepts and proper names; skip ordinary one-off words.
+   - `skip_chapters`: front or back filler sections (`[{ chapter_index, reason }]`).
+3. Pause after `mode: "configure"`: present the Burmese title, summary, style guide, starter glossary, and skipped sections concisely in Burmese, and ask if the user wants any adjustments before translating Chapter 1.
 
 ---
 
-## Stage 2 — Check Reader Highlight Comments (`openReaderNotes`)
+## Stage 2 — Check Reader Highlight Notes (`openReaderNotes`)
 
-Readers can highlight sentences in the Web Reader and leave feedback notes (`glossary`, `style`, or `fix`). Whenever `openReaderNotes` appears in `start_book`, `get_chunk_packet`, or a user prompt:
+Whenever `openReaderNotes` appears in `start_book`, `get_chunk_packet`, or the user's request:
 
-1. **`noteType: "glossary"` or `"style"`:**
-   - Do **not** waste turns reopening/rewriting already-finished chapters.
-   - Immediately call `manage_glossary` (`action: "upsert"`, updated `terms` and/or updated `style_guide_my`, plus `resolve_notes: [{ id, resolution_note }]`), then carry the updated rules into upcoming chapters seamlessly.
-2. **`noteType: "fix"` (or user explicitly asks to fix that passage):**
-   - Call `get_chunk_packet` on that chapter, revise the affected chunk with `save_and_verify_chunk(..., reopen: true, resolve_notes: [{ id, resolution_note }])`, and re-stitch via `finish_chapter`.
+- **`noteType: "glossary"` or `"style"`:** Do not reopen finished chapters. Call `manage_glossary` (`action: "upsert"`, updated `terms` and/or `style_guide_my`, plus `resolve_notes: [{ id, resolution_note }]`), then apply those rules seamlessly from the current chapter onward.
+- **`noteType: "fix"`:** Fetch that chapter with `get_chunk_packet`, revise the affected chunk via `save_and_verify_chunk(..., reopen: true, resolve_notes: [{ id, resolution_note }])`, and re-stitch with `finish_chapter`.
 
 ---
 
-## Stage 3 — Streamlined Translation Workflow
+## Stage 3 — Chapter Translation Loop
 
-1. **Fetch Chunk (`get_chunk_packet`):**
-   - Returns `sourceMd` (~1,500 words by default; supports `400`–`2200`), `bookContext` on chunk 1 (`bookSummaryMy` + `styleGuideMy`), `activeGlossary`, `suggestedNewTerms`, `previousContextTail`, and `openReaderNotes`.
-2. **Craft Natural Burmese Prose:**
-   - Translate faithfully paragraph by paragraph (no skipping or summarizing; completeness checks expect `>= 6.0` Myanmar chars per English word on longer chunks and reject untranslated English blocks).
-   - **Image Markers Are Effortless (`[[IMG:N]]`):** Wherever `sourceMd` has `[[IMG:1]]` or `[[IMG:1 | alt]]`, keep `[[IMG:1]]` (or add a Burmese caption `[[IMG:1 | ရှင်းလင်းချက်ပုံ]]`) on its own line in the natural spot. **Do not** manually construct `./assets/...` filenames or HTML comments — the server automatically binds the stored WebP image on save.
-   - Honor `activeGlossary`: especially `"concept"` terms (`person`/`place`/`other` terms act as gentle consistency hints). Tag any new recurring terms you establish in `new_glossary_terms` (`{ en, my, kind, notes }`).
-   - Keep fenced code blocks (```` ```...``` ````) and links verbatim inside backticks/markdown.
-3. **Verify & Save (`save_and_verify_chunk`):**
-   - Call with `include_next_packet: true` to chain chunks in a single turn.
-   - If `passedGate` is `false`, inspect `hardFails` cleanly, refine the prose, and re-submit.
-   - **1-Step Finish on Final Chunk:** When `chunkIndex === totalChunks` (or finishing the last chunk of a chapter), pass `finish: { title_my, recap_my, takeaways_my: [3 crisp bullets] }` directly inside `save_and_verify_chunk` so verification + stitching happen in **one call** without an extra `finish_chapter` round-trip!
-4. **Skip Optional Sections (`skip_chapter`):**
-   - You can pass just `{ book_id, chapter_index }` (with optional `title_my`, `recap_my`, `takeaways_my`) to skip appendices, blurbs, or notes quickly.
-5. **Present Result:**
-   - Reply to the user in warm Burmese with the clickable `readerUrl`, a brief preview of what this chapter covers, and ask if they'd like to continue to `nextUntranslatedChapter`.
+1. **Fetch chunk:** Call `get_chunk_packet` (`chunk_word_target` ~1500 default, range `400`–`2200`). It provides `sourceMd`, `bookContext` (on chunk 1), `activeGlossary`, `suggestedNewTerms`, `previousContextTail`, and `openReaderNotes`.
+2. **Translate faithfully:** Keep every paragraph without summarizing or skipping. Honor locked `"concept"` glossary terms (`person`/`place`/`other` terms act as consistency hints) and keep fenced code blocks and URLs verbatim.
+3. **Preserve image markers:** Keep every `[[IMG:N]]` marker (optionally with a Burmese caption: `[[IMG:N | မြန်မာပုံစာ]]`) on its own line in its natural position. Never invent image filenames or HTML comments.
+4. **Save, verify, and finish:** Call `save_and_verify_chunk` with `include_next_packet: true` and any newly established `new_glossary_terms`. On the final chunk (`chunkIndex === totalChunks`), include `finish: { title_my, recap_my, takeaways_my: [3 crisp bullets] }` to verify and publish the chapter in one call. If `passedGate` is `false`, inspect `hardFails`, refine the prose, and re-submit.
+5. **Fast skip:** Use `skip_chapter` (`book_id`, `chapter_index`, optional metadata) for optional front/back matter.
+6. **Report to reader:** Summarize in warm Burmese with the exact `readerUrl`, a short preview, and offer to continue to `nextUntranslatedChapter`.
 
 ---
 
-## Connected MCP Tools (7 Tools)
+## MCP Tools
 
-1. `shelf_status` (`status_filter?`) — Lists books, `setupCompleted`, `openNotesCount`, progress, and storage quota.
-2. `start_book` (`book_id`, `mode?: "status" | "digest" | "configure"`, `register?`, `title_my?`, `book_summary_my?`, `style_guide_my?`, `starter_glossary?`, `skip_chapters?`, `resolve_notes?`) — Whole-book digest, blueprint configuration, and status.
-3. `get_chunk_packet` (`book_id`, `chapter_index`, `chunk_index?`, `chunk_word_target?`) — Source chunk with `[[IMG:N]]` markers, `bookContext`, `activeGlossary`, `suggestedNewTerms`, `openReaderNotes`.
-4. `save_and_verify_chunk` (`book_id`, `chapter_index`, `chunk_index`, `burmese_md`, `new_glossary_terms?`, `resolve_notes?`, `reopen?`, `include_next_packet?`, `finish?`) — Saves & verifies chunk, auto-binds `[[IMG:N]]`, resolves notes, optionally finishes final chunk in 1 step.
-5. `finish_chapter` (`book_id`, `chapter_index`, `title_my`, `recap_my`, `takeaways_my`, `resolve_notes?`) — Explicit chapter stitch if not finished on last `save_and_verify_chunk`.
-6. `skip_chapter` (`book_id`, `chapter_index`, `title_my?`, `recap_my?`, `takeaways_my?`) — Quick skip with crisp defaults.
-7. `manage_glossary` (`book_id`, `action`, `terms?`, `style_guide_my?`, `resolve_notes?`) — List/upsert/delete glossary terms (`concept`/`person`/`place`/`other`), update style guide, and mark reader notes applied.
+- `shelf_status(status_filter?)` — Lists books, `setupCompleted`, `openNotesCount`, progress, and storage quota.
+- `start_book(book_id, mode?, ...)` — Runs `"digest"`, `"configure"`, or `"status"`.
+- `get_chunk_packet(book_id, chapter_index, chunk_index?, chunk_word_target?)` — Returns source chunk, `[[IMG:N]]` markers, `bookContext`, `activeGlossary`, `suggestedNewTerms`, and `openReaderNotes`.
+- `save_and_verify_chunk(book_id, chapter_index, chunk_index, burmese_md, new_glossary_terms?, resolve_notes?, reopen?, include_next_packet?, finish?)` — Saves, auto-binds `[[IMG:N]]`, runs deterministic QA, resolves notes, and optionally finishes the chapter in one call.
+- `finish_chapter(book_id, chapter_index, title_my, recap_my, takeaways_my, resolve_notes?)` — Explicitly stitches a chapter if not finished on the last chunk.
+- `skip_chapter(book_id, chapter_index, title_my?, recap_my?, takeaways_my?)` — Marks front/back matter skipped.
+- `manage_glossary(book_id, action, terms?, style_guide_my?, resolve_notes?)` — Lists/upserts/deletes glossary terms, updates `style_guide_my`, and resolves notes.
 
-Never fabricate tool outputs, chapter counts, or URLs—always present exact values returned by the Sar Oak Sin MCP tools.
-
+Never fabricate tool outputs, chapter counts, or URLs—always report exact values returned by the Sar Oak Sin MCP tools.

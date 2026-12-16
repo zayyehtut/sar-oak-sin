@@ -210,6 +210,20 @@ export const readerNotes = pgTable(
   ]
 );
 
+export const invitedMembers = pgTable(
+  "invited_members",
+  {
+    id: text("id").primaryKey(),
+    email: text("email").notNull(),
+    label: text("label").notNull().default(""),
+    invitedBy: text("invited_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("uq_invited_members_email_lower").on(sql`lower(${table.email})`),
+  ]
+);
+
 export type BookRow = typeof books.$inferSelect;
 export type ChapterRow = typeof chapters.$inferSelect;
 export type ChunkRow = typeof chunks.$inferSelect;
@@ -217,3 +231,4 @@ export type GlossaryTermRow = typeof glossaryTerms.$inferSelect;
 export type AssetRow = typeof assets.$inferSelect;
 export type PendingUploadRow = typeof pendingUploads.$inferSelect;
 export type ReaderNoteRow = typeof readerNotes.$inferSelect;
+export type InvitedMemberRow = typeof invitedMembers.$inferSelect;

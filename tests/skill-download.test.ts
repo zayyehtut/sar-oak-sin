@@ -6,7 +6,7 @@ import { loadConfig } from "@/lib/config";
 import { buildSkillZipBuffer } from "@/lib/skill/archive";
 
 describe("Gemini Skill ZIP archive & production env fallbacks", () => {
-  it("packages sar-oak-sin SKILL.md and burmese-craft.md into a valid Gemini-importable zip", async () => {
+  it("packages clean verbatim SKILL.md and burmese-craft.md without human setup boilerplate or legacy notes", async () => {
     const cfg = loadConfig({
       NODE_ENV: "production",
       PUBLIC_BASE_URL: "https://sar-oak-sin.vercel.app",
@@ -22,14 +22,24 @@ describe("Gemini Skill ZIP archive & production env fallbacks", () => {
     expect(refEntry).not.toBeNull();
 
     const skillContent = await skillEntry!.async("string");
+    const diskSkill = await fs.readFile(
+      path.resolve(process.cwd(), "skill/SKILL.md"),
+      "utf8"
+    );
+    expect(skillContent).toBe(diskSkill);
     expect(skillContent.startsWith("---\nname: sar-oak-sin")).toBe(true);
-    expect(skillContent).toContain("https://sar-oak-sin.vercel.app/mcp");
+    expect(skillContent).not.toContain("Your Connected Sar Oak Sin Server");
+    expect(skillContent).not.toContain("Settings / Custom Connectors");
 
     const refContent = await refEntry!.async("nodebuffer");
     const diskRef = await fs.readFile(
       path.resolve(process.cwd(), "skill/references/burmese-craft.md")
     );
     expect(refContent.equals(diskRef)).toBe(true);
+
+    const refText = refContent.toString("utf8");
+    expect(refText).not.toContain("v1 (Calqued)");
+    expect(refText).not.toContain("Glossary & Characters");
   });
 
   it("supports UPLOADS_BUCKET, MEDIA_BUCKET, SESSION_SECRET, and NEON_BRANCH_ID fallback env vars", () => {

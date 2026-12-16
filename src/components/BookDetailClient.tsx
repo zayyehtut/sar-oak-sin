@@ -12,18 +12,16 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  Download,
+  ExternalLink,
   FileMinus,
-  Layers,
-  MessageSquareText,
   Plus,
   Save,
   Search,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { BookCover } from "@/components/BookCover";
 import { GeminiPromptAction } from "@/components/GeminiPromptAction";
+import { ReaderNoteCard } from "@/components/ReaderNoteCard";
 import type { ChapterSummary } from "@/db/repository";
 import type {
   GlossaryTermKind,
@@ -105,7 +103,11 @@ export function BookDetailClient({
   const [tab, setTab] = useState<"chapters" | "glossary" | "notes" | "manage">(
     "chapters"
   );
-  const [expandedRecaps, setExpandedRecaps] = useState<Record<number, boolean>>({});
+  const [expandedRecaps, setExpandedRecaps] = useState<Record<number, boolean>>(
+    {}
+  );
+  const [copiedToast, setCopiedToast] = useState(false);
+
   const [glossarySearch, setGlossarySearch] = useState("");
   const [newEn, setNewEn] = useState("");
   const [newMy, setNewMy] = useState("");
@@ -163,38 +165,51 @@ export function BookDetailClient({
     return `${handle} "${book.displayTitle}" (book_id: ${book.bookId}) ရဲ့ အခန်း ${chapterIndex} ကို မြန်မာဘာသာပြန်ပေးပါ။`;
   }
 
-  function statusBadge(status: string) {
+  function statusStyle(status: string) {
     switch (status) {
       case "read":
         return {
           label: t.statusRead,
-          cls: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+          bg: "var(--status-ok-bg)",
+          ink: "var(--status-ok-ink)",
         };
       case "ready":
         return {
           label: t.statusReady,
-          cls: "bg-[var(--accent-soft)] text-[var(--accent-strong)]",
+          bg: "var(--accent-soft)",
+          ink: "var(--accent-ink)",
         };
       case "in_progress":
         return {
           label: t.statusInProgress,
-          cls: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+          bg: "var(--status-warn-bg)",
+          ink: "var(--status-warn-ink)",
         };
       case "skipped":
         return {
           label: t.statusSkipped,
-          cls: "bg-[var(--paper-muted)] text-[var(--muted)]",
+          bg: "var(--bg-view)",
+          ink: "var(--ink-muted)",
         };
       default:
         return {
           label: t.statusUnread,
-          cls: "border border-[var(--shelf-border)] text-[var(--muted)]",
+          bg: "transparent",
+          ink: "var(--ink-muted)",
         };
     }
   }
 
+  function triggerPromptToast() {
+    setCopiedToast(true);
+    window.setTimeout(() => setCopiedToast(false), 3600);
+  }
+
   function toggleRecap(chapterIndex: number) {
-    setExpandedRecaps((prev) => ({ ...prev, [chapterIndex]: !prev[chapterIndex] }));
+    setExpandedRecaps((prev) => ({
+      ...prev,
+      [chapterIndex]: !prev[chapterIndex],
+    }));
   }
 
   async function handleGlossaryUpsert(e: React.FormEvent) {
@@ -324,14 +339,21 @@ export function BookDetailClient({
     setManageMsg(null);
     setManageErr(null);
     try {
-      const res = await fetch(`/api/books/${book.bookId}/archive`, { method: "POST" });
+      const res = await fetch(`/api/books/${book.bookId}/archive`, {
+        method: "POST",
+      });
       const data = (await res.json()) as { detail?: string };
       if (!res.ok) {
         setManageErr(data.detail ?? "Archive failed");
       } else {
         setBookOverride({
           base: initialBook,
-          value: { ...book, status: "archived", hasRawSource: false, sourceSizeBytes: 0 },
+          value: {
+            ...book,
+            status: "archived",
+            hasRawSource: false,
+            sourceSizeBytes: 0,
+          },
         });
         setManageMsg(
           lang === "my"
@@ -353,7 +375,10 @@ export function BookDetailClient({
       const res = await fetch(`/api/books/${book.bookId}/release-source`, {
         method: "POST",
       });
-      const data = (await res.json()) as { releasedBytes?: number; detail?: string };
+      const data = (await res.json()) as {
+        releasedBytes?: number;
+        detail?: string;
+      };
       if (!res.ok) {
         setManageErr(data.detail ?? "Failed to release raw file");
       } else {
@@ -378,7 +403,9 @@ export function BookDetailClient({
     setManageBusy("delete");
     setManageErr(null);
     try {
-      const res = await fetch(`/api/books/${book.bookId}`, { method: "DELETE" });
+      const res = await fetch(`/api/books/${book.bookId}`, {
+        method: "DELETE",
+      });
       const data = (await res.json()) as { detail?: string };
       if (!res.ok) {
         setManageErr(data.detail ?? "Failed to delete book");
@@ -394,308 +421,287 @@ export function BookDetailClient({
   }
 
   return (
-    <div className="editorial-canvas min-h-dvh pb-20">
-      {/* Slim Breadcrumb Header */}
-      <header className="sticky top-0 z-30 border-b border-[var(--shelf-border)]/80 bg-[var(--paper-bg)]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+    <div className="min-h-dvh bg-[var(--bg-window)] text-[var(--ink)] pb-20">
+      {/* Slim Flat Header */}
+      <header className="sticky top-0 z-30 h-14 border-b border-[var(--border)] bg-[var(--bg-window)]">
+        <div className="mx-auto flex h-full max-w-4xl items-center justify-between gap-3 px-4 sm:px-6">
           <Link
             href="/"
-            className="inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-sm font-semibold text-[var(--ink)] hover:bg-[var(--paper-muted)] transition"
+            className="btn-ghost inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm font-medium text-[var(--ink)]"
           >
             <ArrowLeft className="h-4 w-4" />
             <span>{t.backToShelf}</span>
           </Link>
 
-          <span className="truncate text-xs font-medium text-[var(--muted)]">
-            {book.format.toUpperCase()} · {book.register === "modern" ? "Modern" : "Literary"}
+          <span className="truncate text-xs font-medium text-[var(--ink-muted)]">
+            {book.format.toUpperCase()} ·{" "}
+            {book.register === "modern" ? "Modern" : "Literary"}
           </span>
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 pt-6 sm:px-6 sm:pt-8 space-y-8">
-        {/* Book Inside-Cover Hero */}
-        <section className="rounded-3xl border border-[var(--shelf-border)] bg-[var(--card-bg)] p-6 sm:p-8 shadow-[0_14px_40px_rgba(40,25,10,0.06)]">
-          <div className="flex flex-col sm:flex-row items-center sm:items-start gap-7">
+      <main className="mx-auto max-w-4xl px-4 pt-6 sm:px-6 sm:pt-8 space-y-8">
+        {/* Clean Editorial Book Hero */}
+        <section className="flex flex-col sm:flex-row items-center sm:items-start gap-6 sm:gap-7 pb-6 border-b border-[var(--border)]">
+          <div className="shrink-0">
             <BookCover
               title={book.title}
               titleMy={book.titleMy}
               author={book.author}
               format={book.format}
               coverUrl={book.coverUrl}
-              coverLetter={book.coverLetter}
               coverPalette={book.coverPalette}
-              hasRibbon={book.readyChapters > 0}
-              progressPct={book.readyPercent}
               size="lg"
             />
+          </div>
 
-            <div className="flex-1 min-w-0 text-center sm:text-left space-y-4">
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                  <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-strong)]">
-                    {book.format.toUpperCase()}
-                  </span>
-                  <span className="rounded-full border border-[var(--shelf-border)] bg-[var(--paper-muted)]/60 px-2.5 py-0.5 text-[11px] font-medium text-[var(--muted)]">
-                    {book.register === "modern" ? "ခေတ်ပေါ်စကားပြေ" : "စာပေဟန်"}
-                  </span>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                      book.setupCompleted
-                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                        : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
-                    }`}
-                  >
-                    {book.setupCompleted
-                      ? lang === "my"
-                        ? "Setup ပြီး"
-                        : "Setup Ready"
-                      : lang === "my"
-                        ? "Setup လိုသေး"
-                        : "Needs Setup"}
-                  </span>
-                  {openNotesCount > 0 ? (
+          <div className="flex-1 min-w-0 text-center sm:text-left space-y-3.5">
+            <div className="space-y-1">
+              <p className="text-xs text-[var(--ink-muted)]">
+                <span>
+                  {book.register === "modern" ? "ခေတ်ပေါ်စကားပြေ" : "စာပေဟန်"}
+                </span>
+                <span> · </span>
+                <span
+                  style={{
+                    color: book.setupCompleted
+                      ? "var(--status-ok-ink)"
+                      : "var(--status-warn-ink)",
+                  }}
+                  className="font-medium"
+                >
+                  {book.setupCompleted
+                    ? lang === "my"
+                      ? "Setup ပြီး"
+                      : "Setup Ready"
+                    : t.needsSetupShort}
+                </span>
+                {openNotesCount > 0 ? (
+                  <>
+                    <span> · </span>
                     <button
                       type="button"
                       onClick={() => setTab("notes")}
-                      className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-500/25"
+                      className="font-medium text-[var(--accent-ink)] underline underline-offset-2"
                     >
-                      <MessageSquareText className="h-3 w-3" />
-                      <span>
-                        {lang === "my"
-                          ? `မှတ်ချက် ${openNotesCount} ခု`
-                          : `${openNotesCount} open notes`}
-                      </span>
-                    </button>
-                  ) : null}
-                  {book.status === "archived" ? (
-                    <span className="rounded-full bg-[var(--paper-muted)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--muted)]">
-                      {t.archivedTab}
-                    </span>
-                  ) : null}
-                </div>
-
-                <h1 className="text-2xl sm:text-3xl font-bold leading-snug text-[var(--ink)]">
-                  {book.displayTitle}
-                </h1>
-                {book.titleMy && book.titleMy !== book.title ? (
-                  <p className="text-sm text-[var(--muted)]">{book.title}</p>
-                ) : null}
-                {book.author ? (
-                  <p className="text-sm font-medium text-[var(--muted)]">
-                    {book.author}
-                  </p>
-                ) : null}
-              </div>
-
-              {book.bookSummaryMy ? (
-                <div className="rounded-2xl border border-[var(--shelf-border)] bg-[var(--paper-bg)]/80 p-3.5 text-left text-xs sm:text-sm leading-relaxed text-[var(--ink)] space-y-1">
-                  <p className="text-[11px] font-bold text-[var(--accent-strong)] flex items-center gap-1.5">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>
                       {lang === "my"
-                        ? "စာအုပ်တစ်အုပ်လုံး အနှစ်ချုပ် (Setup Blueprint)"
-                        : "Book Translation Blueprint"}
-                    </span>
-                  </p>
-                  <p className="whitespace-pre-line">{book.bookSummaryMy}</p>
-                </div>
-              ) : book.description ? (
-                <p className="text-sm leading-relaxed text-[var(--muted)] line-clamp-3">
-                  {book.description}
+                        ? `မှတ်ချက် ${openNotesCount} ခု`
+                        : `${openNotesCount} notes`}
+                    </button>
+                  </>
+                ) : null}
+                {book.status === "archived" ? (
+                  <>
+                    <span> · </span>
+                    <span>{t.archivedTab}</span>
+                  </>
+                ) : null}
+              </p>
+
+              <h1 className="text-2xl sm:text-3xl font-bold leading-snug text-[var(--ink)]">
+                {book.displayTitle}
+              </h1>
+              {book.titleMy && book.titleMy !== book.title ? (
+                <p className="text-sm text-[var(--ink-muted)]">{book.title}</p>
+              ) : null}
+              {book.author ? (
+                <p className="text-sm font-medium text-[var(--ink-secondary)]">
+                  {book.author}
                 </p>
               ) : null}
+            </div>
 
-              {/* Progress Meter */}
-              <div className="space-y-1.5 max-w-md mx-auto sm:mx-0">
-                <div className="flex items-center justify-between text-xs font-medium text-[var(--muted)]">
-                  <span>{t.chaptersReady(book.readyChapters, book.totalChapters)}</span>
-                  <span>{book.readyPercent}%</span>
-                </div>
-                <div className="h-2 overflow-hidden rounded-full bg-[var(--paper-muted)]">
-                  <div
-                    className="h-full rounded-full bg-[var(--accent)] transition-all"
-                    style={{
-                      width: `${book.readyPercent > 0 ? book.readyPercent : 4}%`,
-                    }}
-                  />
-                </div>
+            {book.bookSummaryMy ? (
+              <p className="text-sm leading-relaxed text-[var(--ink-secondary)] whitespace-pre-line">
+                {book.bookSummaryMy}
+              </p>
+            ) : book.description ? (
+              <p className="text-sm leading-relaxed text-[var(--ink-muted)] line-clamp-3">
+                {book.description}
+              </p>
+            ) : null}
+
+            {/* Honest Progress Hairline */}
+            <div className="max-w-md mx-auto sm:mx-0 space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
+                <span>
+                  {t.chaptersReady(book.readyChapters, book.totalChapters)}
+                </span>
+                <span>{book.readyPercent}%</span>
               </div>
-
-              {/* Primary Reader CTA + 1-Tap Gemini Prompt */}
-              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 pt-1">
-                <Link
-                  href={`/read/${book.bookId}/${primaryChapter}`}
-                  className="inline-flex items-center gap-2 rounded-2xl bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-[var(--accent-contrast)] shadow-sm transition hover:bg-[var(--accent-strong)]"
-                >
-                  <BookOpen className="h-4 w-4" />
-                  <span>
-                    {book.readyChapters > 0
-                      ? t.continueChapter(primaryChapter)
-                      : t.readOriginalFirstChapter}
-                  </span>
-                </Link>
-
-                {book.copyPrompt ? (
-                  <GeminiPromptAction
-                    prompt={book.copyPrompt}
-                    label={
-                      !book.setupCompleted
-                        ? lang === "my"
-                          ? "Setup စတင်ရန် Prompt"
-                          : "Copy Setup Prompt"
-                        : book.readyChapters > 0
-                          ? t.copyGeminiPrompt
-                          : t.startTranslationPrompt
-                    }
-                    className="justify-center sm:justify-start"
-                  />
-                ) : null}
-
-                <a
-                  href="/api/skill/download"
-                  download="sar-oak-sin-skill.zip"
-                  title={t.downloadSkillZip}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--shelf-border)] bg-[var(--paper-muted)]/60 px-3 py-2.5 text-xs font-medium text-[var(--muted)] transition hover:bg-[var(--paper-muted)] hover:text-[var(--ink)]"
-                >
-                  <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  <span>Skill (.zip)</span>
-                </a>
+              <div className="h-1 overflow-hidden rounded-full bg-[var(--bg-view)]">
+                <div
+                  className="h-full rounded-full bg-[var(--accent)] transition-all"
+                  style={{ width: `${Math.max(0, book.readyPercent)}%` }}
+                />
               </div>
+            </div>
+
+            {/* Clean Action Row */}
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-1">
+              <Link
+                href={`/read/${book.bookId}/${primaryChapter}`}
+                className="btn-contrast inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold"
+              >
+                <BookOpen className="h-4 w-4" />
+                <span>
+                  {book.readyChapters > 0
+                    ? t.continueChapter(primaryChapter)
+                    : t.readOriginalFirstChapter}
+                </span>
+              </Link>
+
+              {book.copyPrompt ? (
+                <GeminiPromptAction
+                  prompt={book.copyPrompt}
+                  label={
+                    !book.setupCompleted
+                      ? lang === "my"
+                        ? "Setup Prompt ကူးမယ်"
+                        : "Copy Setup Prompt"
+                      : book.readyChapters > 0
+                        ? t.copyGeminiPrompt
+                        : t.startTranslationPrompt
+                  }
+                  className="justify-center sm:justify-start"
+                />
+              ) : null}
             </div>
           </div>
         </section>
 
-        {/* Sub-navigation Tabs */}
-        <nav className="inline-flex flex-wrap rounded-2xl border border-[var(--shelf-border)] bg-[var(--card-bg)] p-1">
-          <button
-            type="button"
-            onClick={() => setTab("chapters")}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition ${
-              tab === "chapters"
-                ? "bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xs"
-                : "text-[var(--muted)] hover:text-[var(--ink)]"
-            }`}
-          >
-            <Layers className="h-4 w-4" />
-            <span>
-              {t.chaptersTab} ({chapters.length})
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("glossary")}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition ${
-              tab === "glossary"
-                ? "bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xs"
-                : "text-[var(--muted)] hover:text-[var(--ink)]"
-            }`}
-          >
-            <span>
-              {t.glossaryTab} ({glossary.length})
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("notes")}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition ${
-              tab === "notes"
-                ? "bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xs"
-                : "text-[var(--muted)] hover:text-[var(--ink)]"
-            }`}
-          >
-            <MessageSquareText className="h-3.5 w-3.5" />
-            <span>
-              {lang === "my" ? "မှတ်ချက်များ" : "Notes"} ({notes.length})
-            </span>
-            {openNotesCount > 0 ? (
-              <span
-                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                  tab === "notes"
-                    ? "bg-white/20 text-white"
-                    : "bg-amber-500/20 text-amber-800 dark:text-amber-300"
+        {/* Underline Navigation Tabs */}
+        <nav
+          aria-label="Book sections"
+          className="flex items-center gap-6 overflow-x-auto border-b border-[var(--border)] text-sm"
+        >
+          {(
+            [
+              {
+                id: "chapters",
+                label: `${t.chaptersTab} (${chapters.length})`,
+                badge: 0,
+              },
+              {
+                id: "glossary",
+                label: `${t.glossaryTab} (${glossary.length})`,
+                badge: 0,
+              },
+              {
+                id: "notes",
+                label: `${t.notesTab} (${notes.length})`,
+                badge: openNotesCount,
+              },
+              {
+                id: "manage",
+                label:
+                  lang === "my" ? "Setup နှင့် စီမံရန်" : "Setup & Manage",
+                badge: 0,
+              },
+            ] as const
+          ).map((item) => {
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`relative shrink-0 inline-flex items-center gap-1.5 border-b-2 py-2.5 font-medium transition-colors duration-150 ${
+                  active
+                    ? "border-[var(--accent)] text-[var(--ink)] font-semibold"
+                    : "border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]"
                 }`}
               >
-                {openNotesCount}
-              </span>
-            ) : null}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("manage")}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition ${
-              tab === "manage"
-                ? "bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xs"
-                : "text-[var(--muted)] hover:text-[var(--ink)]"
-            }`}
-          >
-            <span>{t.manageTab}</span>
-          </button>
+                <span>{item.label}</span>
+                {item.badge > 0 ? (
+                  <span
+                    style={{
+                      backgroundColor: "var(--status-warn-bg)",
+                      color: "var(--status-warn-ink)",
+                    }}
+                    className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none"
+                  >
+                    {item.badge}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
         </nav>
 
-        {/* TAB 1: Every Chapter Always Clickable */}
+        {/* TAB 1: Boxed Editorial Table of Contents */}
         {tab === "chapters" ? (
-          <section className="space-y-3">
+          <section className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden">
             {chapters.map((ch) => {
-              const badge = statusBadge(ch.status);
-              const isTranslated = ch.status === "ready" || ch.status === "read";
+              const st = statusStyle(ch.status);
+              const isTranslated =
+                ch.status === "ready" || ch.status === "read";
               const recapExpanded = Boolean(expandedRecaps[ch.chapterIndex]);
-              const mainTitle = ch.titleMy?.trim() || ch.titleEn || `Chapter ${ch.chapterIndex}`;
+              const mainTitle =
+                ch.titleMy?.trim() ||
+                ch.titleEn ||
+                `Chapter ${ch.chapterIndex}`;
 
               return (
-                <div
-                  key={ch.id}
-                  className="rounded-2xl border border-[var(--shelf-border)] bg-[var(--card-bg)] p-4 sm:p-5 transition hover:border-[var(--accent)]/50 hover:shadow-sm"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div key={ch.id} className="px-4 py-3.5 sm:px-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                     <Link
                       href={`/read/${book.bookId}/${ch.chapterIndex}`}
-                      className="flex-1 min-w-0 group focus:outline-none"
+                      className="group flex flex-1 min-w-0 items-start gap-3 focus:outline-none"
                     >
-                      <div className="flex items-start gap-3.5">
-                        <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--paper-muted)] text-xs font-bold text-[var(--ink)] group-hover:bg-[var(--accent)] group-hover:text-[var(--accent-contrast)] transition">
-                          {ch.chapterIndex}
-                        </span>
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="text-sm sm:text-base font-bold text-[var(--ink)] group-hover:text-[var(--accent)] transition">
-                              {mainTitle}
-                            </h3>
-                            <span
-                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badge.cls}`}
-                            >
-                              {badge.label}
-                            </span>
-                          </div>
-                          {ch.titleMy && ch.titleEn && ch.titleMy !== ch.titleEn ? (
-                            <p className="text-xs text-[var(--muted)] truncate">
-                              {ch.titleEn}
-                            </p>
-                          ) : null}
-                          <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--muted)] pt-0.5">
-                            {isTranslated && ch.readingMinutes > 0 ? (
-                              <span className="inline-flex items-center gap-1">
-                                <Clock className="h-3 w-3" />
-                                {t.minutesShort(ch.readingMinutes)}
-                              </span>
-                            ) : (
-                              <span>{t.wordsShort(ch.wordCountEn)}</span>
-                            )}
-                            {ch.startPage != null && ch.endPage != null ? (
-                              <span>
-                                p. {ch.startPage}–{ch.endPage}
-                              </span>
-                            ) : null}
-                          </div>
+                      <span className="w-7 shrink-0 pt-0.5 text-xs font-semibold tabular-nums text-[var(--ink-muted)] group-hover:text-[var(--accent)]">
+                        {ch.chapterIndex}.
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-baseline gap-2">
+                          <h2 className="text-sm sm:text-base font-semibold text-[var(--ink)] group-hover:text-[var(--accent)] transition-colors duration-150">
+                            {mainTitle}
+                          </h2>
+                          <span
+                            style={{
+                              backgroundColor: st.bg,
+                              color: st.ink,
+                              borderColor:
+                                st.bg === "transparent"
+                                  ? "var(--border)"
+                                  : "transparent",
+                            }}
+                            className="rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                          >
+                            {st.label}
+                          </span>
                         </div>
+                        {ch.titleMy &&
+                        ch.titleEn &&
+                        ch.titleMy !== ch.titleEn ? (
+                          <p className="truncate text-xs text-[var(--ink-muted)]">
+                            {ch.titleEn}
+                          </p>
+                        ) : null}
+                        <p className="flex flex-wrap items-center gap-2.5 text-[11px] text-[var(--ink-muted)]">
+                          {isTranslated && ch.readingMinutes > 0 ? (
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3 w-3" />
+                              {t.minutesShort(ch.readingMinutes)}
+                            </span>
+                          ) : (
+                            <span>{t.wordsShort(ch.wordCountEn)}</span>
+                          )}
+                          {ch.startPage != null && ch.endPage != null ? (
+                            <span>
+                              p. {ch.startPage}–{ch.endPage}
+                            </span>
+                          ) : null}
+                        </p>
                       </div>
                     </Link>
 
-                    <div className="flex flex-wrap items-center gap-2 pl-11 sm:pl-0 shrink-0">
+                    <div className="flex items-center gap-2 pl-10 sm:pl-0 shrink-0">
                       {ch.recapMy ? (
                         <button
                           type="button"
                           onClick={() => toggleRecap(ch.chapterIndex)}
-                          className="inline-flex items-center gap-1 rounded-xl border border-[var(--shelf-border)] bg-[var(--paper-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--muted)] hover:text-[var(--ink)]"
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-view)] transition-colors duration-150"
                         >
                           <span>{lang === "my" ? "အနှစ်ချုပ်" : "Recap"}</span>
                           {recapExpanded ? (
@@ -709,15 +715,17 @@ export function BookDetailClient({
                       {!isTranslated && ch.status !== "skipped" ? (
                         <GeminiPromptAction
                           prompt={chapterPromptFor(ch.chapterIndex)}
-                          label={lang === "my" ? "ဘာသာပြန် Prompt" : "Prompt"}
+                          label={lang === "my" ? "Prompt" : "Prompt"}
                           compact
+                          showOpenGemini={false}
+                          onCopied={triggerPromptToast}
                         />
                       ) : null}
                     </div>
                   </div>
 
                   {recapExpanded && ch.recapMy ? (
-                    <div className="mt-3 ml-11 rounded-xl bg-[var(--paper-muted)]/60 p-3.5 text-xs sm:text-sm leading-relaxed text-[var(--ink)]">
+                    <div className="mt-2.5 ml-10 rounded-md bg-[var(--bg-view)] p-3 text-xs sm:text-sm leading-relaxed text-[var(--ink-secondary)]">
                       {ch.recapMy}
                     </div>
                   ) : null}
@@ -727,92 +735,17 @@ export function BookDetailClient({
           </section>
         ) : null}
 
-        {/* TAB 2: Glossary & Book Style Blueprint */}
+        {/* TAB 2: Glossary */}
         {tab === "glossary" ? (
           <section className="space-y-5">
             <form
-              onSubmit={handleSaveBlueprint}
-              className="rounded-3xl border border-[var(--shelf-border)] bg-[var(--card-bg)] p-5 space-y-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-[var(--ink)] flex items-center gap-1.5">
-                  <Sparkles className="h-4 w-4 text-[var(--accent)]" />
-                  <span>
-                    {lang === "my"
-                      ? "စာအုပ်တစ်အုပ်လုံး ဘာသာပြန် Style & အနှစ်ချုပ်"
-                      : "Book Summary & Translation Style Guide"}
-                  </span>
-                </h2>
-                <button
-                  type="submit"
-                  disabled={blueprintBusy}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-contrast)] hover:bg-[var(--accent-strong)] disabled:opacity-60"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  <span>{lang === "my" ? "သိမ်းမည်" : "Save"}</span>
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="block text-[11px] font-semibold text-[var(--muted)]">
-                    {lang === "my" ? "စာအုပ်အနှစ်ချုပ်" : "Book Summary (Burmese)"}
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={summaryDraft}
-                    onChange={(e) =>
-                      setSummaryEdited({
-                        base: book.bookSummaryMy,
-                        value: e.target.value,
-                      })
-                    }
-                    placeholder={
-                      lang === "my"
-                        ? "Setup stage တွင် Gemini ဖတ်ရှုပြီး ရေးသားပေးမည် (သို့) ကိုယ်တိုင်ပြင်နိုင်သည်"
-                        : "Generated by Gemini during whole-book setup or edit manually..."
-                    }
-                    className="w-full rounded-xl border border-[var(--shelf-border)] bg-[var(--paper-bg)] p-3 text-xs sm:text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="block text-[11px] font-semibold text-[var(--muted)]">
-                    {lang === "my"
-                      ? "ဘာသာပြန် လေသံ & Style စည်းမျဉ်း"
-                      : "Translation Style Guide"}
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={styleGuideDraft}
-                    onChange={(e) =>
-                      setStyleGuideEdited({
-                        base: book.styleGuideMy,
-                        value: e.target.value,
-                      })
-                    }
-                    placeholder={
-                      lang === "my"
-                        ? "ဥပမာ - လေသံနွေးနွေးနဲ့ စကားပြေပီပြင်အောင် ဘာသာပြန်ရန်..."
-                        : "Voice, tone, recurring phrasing preferences for upcoming chapters..."
-                    }
-                    className="w-full rounded-xl border border-[var(--shelf-border)] bg-[var(--paper-bg)] p-3 text-xs sm:text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
-                  />
-                </div>
-              </div>
-              {blueprintMsg ? (
-                <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                  {blueprintMsg}
-                </p>
-              ) : null}
-            </form>
-
-            <form
               onSubmit={handleGlossaryUpsert}
-              className="rounded-3xl border border-[var(--shelf-border)] bg-[var(--card-bg)] p-5 space-y-3"
+              className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-4 sm:p-5 space-y-3"
             >
-              <h2 className="text-sm font-bold text-[var(--ink)]">
+              <h2 className="text-sm font-semibold text-[var(--ink)]">
                 {lang === "my"
                   ? "ဝေါဟာရအသစ် ထည့်သွင်း / ပြင်ဆင်ရန်"
-                  : "Add or Update Locked Glossary Term"}
+                  : "Add or Update Glossary Term"}
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                 <input
@@ -821,7 +754,7 @@ export function BookDetailClient({
                   value={newEn}
                   onChange={(e) => setNewEn(e.target.value)}
                   placeholder="English term (e.g. Scarcity Loop)"
-                  className="rounded-xl border border-[var(--shelf-border)] bg-[var(--paper-bg)] px-3.5 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  className="rounded-md border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                 />
                 <input
                   type="text"
@@ -829,13 +762,15 @@ export function BookDetailClient({
                   value={newMy}
                   onChange={(e) => setNewMy(e.target.value)}
                   placeholder="မြန်မာဘာသာပြန်"
-                  className="rounded-xl border border-[var(--shelf-border)] bg-[var(--paper-bg)] px-3.5 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  className="rounded-md border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                 />
                 <select
                   value={newKind}
-                  onChange={(e) => setNewKind(e.target.value as GlossaryTermKind)}
+                  onChange={(e) =>
+                    setNewKind(e.target.value as GlossaryTermKind)
+                  }
                   aria-label="Glossary term kind"
-                  className="rounded-xl border border-[var(--shelf-border)] bg-[var(--paper-bg)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  className="rounded-md border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                 >
                   <option value="concept">concept (Concept)</option>
                   <option value="person">person (Person)</option>
@@ -847,13 +782,15 @@ export function BookDetailClient({
                     type="text"
                     value={newNotes}
                     onChange={(e) => setNewNotes(e.target.value)}
-                    placeholder={lang === "my" ? "မှတ်ချက် (မထည့်လည်းရ)" : "Notes (optional)"}
-                    className="min-w-0 flex-1 rounded-xl border border-[var(--shelf-border)] bg-[var(--paper-bg)] px-3.5 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                    placeholder={
+                      lang === "my" ? "မှတ်ချက် (မထည့်လည်းရ)" : "Notes (optional)"
+                    }
+                    className="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                   />
                   <button
                     type="submit"
                     disabled={glossaryBusy}
-                    className="inline-flex items-center gap-1 rounded-xl bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[var(--accent-contrast)] hover:bg-[var(--accent-strong)] disabled:opacity-60"
+                    className="btn-contrast inline-flex items-center gap-1 rounded-md px-3.5 py-2 text-sm font-semibold disabled:opacity-50"
                   >
                     <Plus className="h-4 w-4" />
                     <span>{lang === "my" ? "သိမ်း" : "Save"}</span>
@@ -863,48 +800,48 @@ export function BookDetailClient({
             </form>
 
             <div className="relative">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
               <input
                 type="search"
                 value={glossarySearch}
                 onChange={(e) => setGlossarySearch(e.target.value)}
                 placeholder={
-                  lang === "my"
-                    ? "ဝေါဟာရ ရှာရန်..."
-                    : "Filter glossary terms..."
+                  lang === "my" ? "ဝေါဟာရ ရှာရန်..." : "Filter glossary terms..."
                 }
-                className="w-full rounded-2xl border border-[var(--shelf-border)] bg-[var(--card-bg)] py-2.5 pl-10 pr-4 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card)] py-2 pl-9 pr-3 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
               />
             </div>
 
             {filteredGlossary.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[var(--shelf-border)] bg-[var(--card-bg)]/60 p-8 text-center text-sm text-[var(--muted)]">
+              <div className="rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-view)]/60 p-8 text-center text-sm text-[var(--ink-muted)]">
                 {lang === "my"
                   ? "သိမ်းဆည်းထားသော ဝေါဟာရ မရှိသေးပါ။ Gemini Setup နှင့် ဘာသာပြန်သည့်အခါ အလိုအလျောက် စုစည်းပေးပါလိမ့်မည်။"
                   : "No glossary terms yet. Terms added by Gemini during setup & translation appear here automatically."}
               </div>
             ) : (
-              <div className="divide-y divide-[var(--shelf-border)] rounded-3xl border border-[var(--shelf-border)] bg-[var(--card-bg)] overflow-hidden">
+              <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden">
                 {filteredGlossary.map((g) => (
                   <div
                     key={g.en}
-                    className="flex items-start justify-between gap-4 p-4 sm:px-6"
+                    className="flex items-start justify-between gap-4 px-4 py-3.5 sm:px-5"
                   >
-                    <div className="space-y-1">
+                    <div className="space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold text-sm text-[var(--ink)]">
                           {g.en}
                         </span>
-                        <span className="text-[var(--muted)]">→</span>
-                        <span className="font-semibold text-sm text-[var(--accent-strong)]">
+                        <span className="text-[var(--ink-muted)]">→</span>
+                        <span className="font-semibold text-sm text-[var(--accent-ink)]">
                           {g.my}
                         </span>
-                        <span className="rounded-full bg-[var(--paper-muted)] px-2 py-0.5 text-[10px] font-semibold text-[var(--muted)]">
+                        <span className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-muted)]">
                           {g.kind}
                         </span>
                       </div>
                       {g.notes ? (
-                        <p className="text-xs text-[var(--muted)]">{g.notes}</p>
+                        <p className="text-xs text-[var(--ink-muted)]">
+                          {g.notes}
+                        </p>
                       ) : null}
                     </div>
                     <button
@@ -912,7 +849,7 @@ export function BookDetailClient({
                       disabled={glossaryBusy}
                       onClick={() => handleGlossaryDelete(g.en)}
                       aria-label={`Delete ${g.en}`}
-                      className="rounded-xl p-2 text-[var(--muted)] hover:bg-red-500/10 hover:text-red-600 transition"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition-colors duration-150 hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-ink)]"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -923,12 +860,12 @@ export function BookDetailClient({
           </section>
         ) : null}
 
-        {/* TAB 3: Reader Highlight Comments */}
+        {/* TAB 3: Reader Feedback Notes */}
         {tab === "notes" ? (
           <section className="space-y-4">
             {openNotesCount > 0 && book.copyPrompt ? (
-              <div className="rounded-3xl border border-[var(--accent)]/30 bg-[var(--accent-soft)]/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <p className="text-xs sm:text-sm font-medium text-[var(--ink)]">
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--accent-soft)] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-xs sm:text-sm font-medium text-[var(--accent-ink)]">
                   {lang === "my"
                     ? `စာဖတ်သူမှတ်ချက် ${openNotesCount} ခု စောင့်ဆိုင်းနေပါတယ်။ Gemini ကို ညှိခိုင်းဖို့ Prompt ကူးယူနိုင်ပါတယ်။`
                     : `${openNotesCount} open feedback note(s) waiting for Gemini.`}
@@ -938,128 +875,167 @@ export function BookDetailClient({
             ) : null}
 
             {notes.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[var(--shelf-border)] bg-[var(--card-bg)]/60 p-8 text-center text-sm text-[var(--muted)]">
+              <div className="rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-view)]/60 p-8 text-center text-sm text-[var(--ink-muted)]">
                 {lang === "my"
-                  ? "စာဖတ်နေရင်း စာကြောင်းကို highlight ဆွဲပြီး မှတ်ချက်ပေးထားတာ မရှိသေးပါ။"
-                  : "No reader highlight comments yet. Highlight text while reading to add feedback for Gemini."}
+                  ? "စာဖတ်နေရင်း Note Mode သို့မဟုတ် Highlight ဆွဲပြီး မှတ်ချက်ပေးထားတာ မရှိသေးပါ။"
+                  : "No reader notes yet. Use Note Mode or select text while reading to add feedback for Gemini."}
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden">
                 {notes.map((n) => (
-                  <div
+                  <ReaderNoteCard
                     key={n.id}
-                    className="rounded-2xl border border-[var(--shelf-border)] bg-[var(--card-bg)] p-4 sm:p-5 space-y-2.5"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Link
-                          href={`/read/${book.bookId}/${n.chapterIndex}`}
-                          className="rounded-full bg-[var(--paper-muted)] px-2.5 py-0.5 text-xs font-bold text-[var(--ink)] hover:text-[var(--accent)]"
-                        >
-                          Ch. {n.chapterIndex}
-                        </Link>
-                        <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-strong)]">
-                          {n.noteType}
-                        </span>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                            n.status === "applied"
-                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                              : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
-                          }`}
-                        >
-                          {n.status === "applied"
-                            ? lang === "my"
-                              ? "ပြင်ပြီး"
-                              : "Applied"
-                            : lang === "my"
-                              ? "စောင့်ဆိုင်း"
-                              : "Open"}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={noteBusyId === n.id}
-                          onClick={() => handleToggleNoteStatus(n)}
-                          className="rounded-xl border border-[var(--shelf-border)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-muted)] disabled:opacity-50"
-                        >
-                          {n.status === "open"
-                            ? lang === "my"
-                              ? "ပြီးကြောင်းမှတ်"
-                              : "Mark Applied"
-                            : lang === "my"
-                              ? "ပြန်ဖွင့်"
-                              : "Reopen"}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={noteBusyId === n.id}
-                          onClick={() => handleDeleteNote(n.id)}
-                          aria-label="Delete note"
-                          className="rounded-xl p-1.5 text-[var(--muted)] hover:bg-red-500/10 hover:text-red-600 disabled:opacity-50"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <p className="text-xs italic text-[var(--muted)] border-l-2 border-[var(--shelf-border)] pl-3">
-                      “{n.selectedText}”
-                    </p>
-                    <p className="text-sm font-medium text-[var(--ink)]">{n.comment}</p>
-                    {n.resolutionNote ? (
-                      <p className="text-xs text-emerald-700 dark:text-emerald-300">
-                        ✓ {n.resolutionNote}
-                      </p>
-                    ) : null}
-                  </div>
+                    note={{
+                      id: n.id,
+                      chapterIndex: n.chapterIndex,
+                      selectedText: n.selectedText,
+                      contextSnippet: n.contextSnippet,
+                      noteType: n.noteType,
+                      comment: n.comment,
+                      status: n.status,
+                      resolutionNote: n.resolutionNote,
+                    }}
+                    lang={lang}
+                    showChapterNumber
+                    busy={noteBusyId === n.id}
+                    onToggleStatus={() => handleToggleNoteStatus(n)}
+                    onDelete={() => handleDeleteNote(n.id)}
+                  />
                 ))}
               </div>
             )}
           </section>
         ) : null}
 
-        {/* TAB 4: Manage Book */}
+        {/* TAB 4: Setup Blueprint & Manage Book */}
         {tab === "manage" ? (
-          <section className="space-y-4 rounded-3xl border border-[var(--shelf-border)] bg-[var(--card-bg)] p-6">
-            {manageMsg ? (
-              <div className="flex items-start gap-2 rounded-2xl bg-[var(--accent-soft)] p-3.5 text-sm text-[var(--accent-strong)]">
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{manageMsg}</span>
+          <section className="space-y-6">
+            {/* Blueprint Form */}
+            <form
+              onSubmit={handleSaveBlueprint}
+              className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-4 sm:p-5 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[var(--ink)]">
+                    {lang === "my"
+                      ? "စာအုပ်တစ်အုပ်လုံး ဘာသာပြန် Style နှင့် အနှစ်ချုပ်"
+                      : "Book Summary & Translation Style Guide"}
+                  </h2>
+                  <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+                    {lang === "my"
+                      ? "Gemini က Setup stage မှာ ရေးပေးသလို ကိုယ်တိုင်လည်း အချိန်မရွေး ပြင်ဆင်နိုင်ပါတယ်။"
+                      : "Generated during whole-book setup or edited manually anytime."}
+                  </p>
+                </div>
+                <button
+                  type="submit"
+                  disabled={blueprintBusy}
+                  className="btn-contrast inline-flex shrink-0 items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  <span>{lang === "my" ? "သိမ်းမည်" : "Save"}</span>
+                </button>
               </div>
-            ) : null}
-            {manageErr ? (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-2xl bg-red-500/10 p-3.5 text-sm text-red-700 dark:text-red-300"
-              >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{manageErr}</span>
-              </div>
-            ) : null}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="rounded-2xl border border-[var(--shelf-border)] bg-[var(--paper-bg)] p-4 space-y-3">
-                <h3 className="text-sm font-bold text-[var(--ink)] flex items-center gap-2">
-                  <Archive className="h-4 w-4 text-[var(--accent)]" />
-                  {t.archiveBookBtn}
-                </h3>
-                <p className="text-xs leading-relaxed text-[var(--muted)]">
-                  {book.canArchive
-                    ? lang === "my"
-                      ? "အခန်းအားလုံး ပြီးစီးပြီဖြစ်၍ သိမ်းဆည်းထားသော စာရင်းထဲသို့ ပြောင်းနိုင်ပါသည်။"
-                      : "All chapters are complete. Move this book to Archived and free raw source space."
-                    : lang === "my"
-                      ? "အခန်းအားလုံး Ready / Read / Skipped ဖြစ်မှ Archive ပြုလုပ်နိုင်ပါမည်။"
-                      : "Finish or skip every chapter before archiving."}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                    {lang === "my" ? "စာအုပ်အနှစ်ချုပ်" : "Book Summary (Burmese)"}
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={summaryDraft}
+                    onChange={(e) =>
+                      setSummaryEdited({
+                        base: book.bookSummaryMy,
+                        value: e.target.value,
+                      })
+                    }
+                    placeholder={
+                      lang === "my"
+                        ? "Setup stage တွင် Gemini ဖတ်ရှုပြီး ရေးသားပေးမည်..."
+                        : "Generated by Gemini during setup or edit manually..."
+                    }
+                    className="w-full rounded-md border border-[var(--border)] bg-[var(--bg-window)] p-3 text-xs sm:text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                    {lang === "my"
+                      ? "ဘာသာပြန် လေသံ & Style စည်းမျဉ်း"
+                      : "Translation Style Guide"}
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={styleGuideDraft}
+                    onChange={(e) =>
+                      setStyleGuideEdited({
+                        base: book.styleGuideMy,
+                        value: e.target.value,
+                      })
+                    }
+                    placeholder={
+                      lang === "my"
+                        ? "ဥပမာ - လေသံနွေးနွေးနဲ့ စကားပြေပီပြင်အောင် ဘာသာပြန်ရန်..."
+                        : "Voice, tone, and recurring phrasing preferences..."
+                    }
+                    className="w-full rounded-md border border-[var(--border)] bg-[var(--bg-window)] p-3 text-xs sm:text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {blueprintMsg ? (
+                <p className="text-xs font-medium text-[var(--status-ok-ink)]">
+                  {blueprintMsg}
                 </p>
+              ) : null}
+            </form>
+
+            {/* Boxed Book Management Actions */}
+            <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden">
+              {manageMsg ? (
+                <div className="flex items-start gap-2 bg-[var(--accent-soft)] px-4 py-3 text-xs sm:text-sm text-[var(--accent-ink)]">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{manageMsg}</span>
+                </div>
+              ) : null}
+              {manageErr ? (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 bg-[var(--status-danger-bg)] px-4 py-3 text-xs sm:text-sm text-[var(--status-danger-ink)]"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{manageErr}</span>
+                </div>
+              ) : null}
+
+              {/* Archive row */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-4 sm:px-5">
+                <div className="space-y-0.5">
+                  <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                    <Archive className="h-4 w-4 text-[var(--ink-muted)]" />
+                    <span>{t.archiveBookBtn}</span>
+                  </h3>
+                  <p className="text-xs text-[var(--ink-muted)]">
+                    {book.canArchive
+                      ? lang === "my"
+                        ? "အခန်းအားလုံး ပြီးစီးပြီဖြစ်၍ သိမ်းဆည်းထားသော စာရင်းထဲသို့ ပြောင်းနိုင်ပါသည်။"
+                        : "All chapters complete. Move to Archived and free raw source space."
+                      : lang === "my"
+                        ? "အခန်းအားလုံး Ready / Read / Skipped ဖြစ်မှ Archive ပြုလုပ်နိုင်ပါမည်။"
+                        : "Finish or skip every chapter before archiving."}
+                  </p>
+                </div>
                 <button
                   type="button"
-                  disabled={!book.canArchive || book.status === "archived" || manageBusy !== null}
+                  disabled={
+                    !book.canArchive ||
+                    book.status === "archived" ||
+                    manageBusy !== null
+                  }
                   onClick={handleArchive}
-                  className="rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-contrast)] hover:bg-[var(--accent-strong)] disabled:opacity-50"
+                  className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--bg-window)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--bg-view)] disabled:opacity-45"
                 >
                   {book.status === "archived"
                     ? t.archivedTab
@@ -1069,76 +1045,101 @@ export function BookDetailClient({
                 </button>
               </div>
 
-              <div className="rounded-2xl border border-[var(--shelf-border)] bg-[var(--paper-bg)] p-4 space-y-3">
-                <h3 className="text-sm font-bold text-[var(--ink)] flex items-center gap-2">
-                  <FileMinus className="h-4 w-4 text-[var(--gold)]" />
-                  {t.releaseSourceBtn}
-                </h3>
-                <p className="text-xs leading-relaxed text-[var(--muted)]">
-                  {book.hasRawSource
-                    ? lang === "my"
-                      ? `မူရင်းဖိုင် ${(book.sourceSizeBytes / (1024 * 1024)).toFixed(2)} MB ကို ဖယ်ရှားပြီး storage နေရာလွတ်စေပါ။ ဘာသာပြန်ပြီးသား အခန်းများ မပျက်စီးပါ။`
-                      : `Free ${(book.sourceSizeBytes / (1024 * 1024)).toFixed(2)} MB by deleting the raw EPUB/PDF source while keeping translated chapters.`
-                    : lang === "my"
-                      ? "မူရင်း EPUB/PDF ဖိုင်ကို ရှင်းလင်းပြီးသားဖြစ်ပါသည်။"
-                      : "Raw source file has already been freed."}
-                </p>
+              {/* Release raw file row */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-4 sm:px-5">
+                <div className="space-y-0.5">
+                  <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                    <FileMinus className="h-4 w-4 text-[var(--ink-muted)]" />
+                    <span>{t.releaseSourceBtn}</span>
+                  </h3>
+                  <p className="text-xs text-[var(--ink-muted)]">
+                    {book.hasRawSource
+                      ? lang === "my"
+                        ? `မူရင်းဖိုင် ${(book.sourceSizeBytes / (1024 * 1024)).toFixed(2)} MB ကို ဖယ်ရှားပြီး နေရာလွတ်စေပါ (ဘာသာပြန်ပြီးသားများ မပျက်စီးပါ)။`
+                        : `Free ${(book.sourceSizeBytes / (1024 * 1024)).toFixed(2)} MB by removing raw EPUB/PDF while keeping translations.`
+                      : lang === "my"
+                        ? "မူရင်း EPUB/PDF ဖိုင်ကို ရှင်းလင်းပြီးသားဖြစ်ပါသည်။"
+                        : "Raw source file has already been freed."}
+                  </p>
+                </div>
                 <button
                   type="button"
                   disabled={!book.hasRawSource || manageBusy !== null}
                   onClick={handleReleaseSource}
-                  className="rounded-xl border border-[var(--shelf-border)] bg-[var(--card-bg)] px-4 py-2 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--paper-muted)] disabled:opacity-50"
+                  className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--bg-window)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)] hover:bg-[var(--bg-view)] disabled:opacity-45"
                 >
                   {manageBusy === "release" ? "..." : t.releaseSourceBtn}
                 </button>
               </div>
-            </div>
 
-            {/* Danger Zone: Confirm-guarded Delete Book */}
-            <div className="rounded-2xl border border-red-300/60 bg-red-500/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-bold text-red-700 dark:text-red-300">
-                  {t.deleteBookBtn}
-                </h3>
-                <p className="text-xs text-[var(--muted)] mt-0.5">
-                  {lang === "my"
-                    ? "စာအုပ်၊ အခန်းများ၊ ဝေါဟာရစာရင်းနှင့် ပုံများအားလုံးကို အပြီးတိုင် ဖျက်ပါမည်။"
-                    : "Permanently deletes this book, chapters, glossary terms, and media assets."}
-                </p>
-              </div>
-              {confirmDelete ? (
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={manageBusy !== null}
-                    onClick={() => setConfirmDelete(false)}
-                    className="rounded-xl px-3 py-2 text-xs font-medium text-[var(--muted)] hover:bg-[var(--paper-muted)]"
-                  >
-                    {t.cancelBtn}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={manageBusy !== null}
-                    onClick={handleDeleteBook}
-                    className="rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
-                  >
-                    {manageBusy === "delete" ? "..." : t.deleteConfirmBtn}
-                  </button>
+              {/* Delete book row */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-4 sm:px-5">
+                <div className="space-y-0.5">
+                  <h3 className="text-sm font-semibold text-[var(--status-danger-ink)]">
+                    {t.deleteBookBtn}
+                  </h3>
+                  <p className="text-xs text-[var(--ink-muted)]">
+                    {lang === "my"
+                      ? "စာအုပ်၊ အခန်းများ၊ ဝေါဟာရစာရင်းနှင့် ပုံများအားလုံးကို အပြီးတိုင် ဖျက်ပါမည်။"
+                      : "Permanently deletes this book, chapters, glossary terms, and media assets."}
+                  </p>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-red-300 px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-500/10 dark:text-red-300 shrink-0"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>{t.deleteBookBtn}</span>
-                </button>
-              )}
+                {confirmDelete ? (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={manageBusy !== null}
+                      onClick={() => setConfirmDelete(false)}
+                      className="btn-ghost rounded-md px-3 py-2 text-xs font-medium text-[var(--ink-muted)]"
+                    >
+                      {t.cancelBtn}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={manageBusy !== null}
+                      onClick={handleDeleteBook}
+                      style={{
+                        backgroundColor: "var(--status-danger-ink)",
+                        color: "#ffffff",
+                      }}
+                      className="rounded-md px-3.5 py-2 text-xs font-semibold hover:opacity-90 disabled:opacity-60"
+                    >
+                      {manageBusy === "delete" ? "..." : t.deleteConfirmBtn}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--status-danger-border)] px-3.5 py-2 text-xs font-semibold text-[var(--status-danger-ink)] hover:bg-[var(--status-danger-bg)] transition-colors duration-150"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>{t.deleteBookBtn}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </section>
         ) : null}
       </main>
+
+      {/* Single Clean Toast after copying a Chapter Prompt */}
+      {copiedToast ? (
+        <div className="fixed inset-x-0 bottom-5 z-50 flex justify-center px-4 pointer-events-none">
+          <div className="pointer-events-auto inline-flex items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--contrast-bg)] px-4 py-2.5 text-xs font-medium text-[var(--contrast-fg)] shadow-lg">
+            <span>{t.copiedPrompt}</span>
+            <a
+              href="https://gemini.google.com/app"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 underline underline-offset-2 font-semibold"
+            >
+              <span>{t.openGemini}</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

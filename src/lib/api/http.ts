@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { assertSameOriginCsrf, getOwnerSession, type OwnerSession } from "@/lib/auth/server";
-import { SarOakError, UnauthorizedError } from "@/lib/errors";
+import { ForbiddenError, SarOakError, UnauthorizedError } from "@/lib/errors";
 
 export async function requireApiSession(
   request: Request,
@@ -12,6 +12,17 @@ export async function requireApiSession(
   const session = await getOwnerSession();
   if (!session) {
     throw new UnauthorizedError("Authentication required");
+  }
+  return session;
+}
+
+export async function requireAdminSession(
+  request: Request,
+  options: { checkCsrf?: boolean } = {}
+): Promise<OwnerSession> {
+  const session = await requireApiSession(request, options);
+  if (!session.isAdmin) {
+    throw new ForbiddenError("Super Admin access required.");
   }
   return session;
 }

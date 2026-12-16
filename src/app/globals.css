@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where([data-theme="night"], [data-theme="night"] *));
+
 @font-face {
   font-family: "Noto Sans Myanmar";
   font-style: normal;
@@ -29,80 +31,144 @@
 
 :root,
 [data-theme="paper"] {
-  --paper-bg: #f7f3ea;
-  --paper-muted: #efe8da;
-  --card-bg: #fffdf8;
-  --ink: #1f1a14;
-  --muted: #6b5e4f;
-  --shelf-border: #e4dac9;
-  --accent: #265d49;
-  --accent-soft: #e3efe9;
-  --accent-strong: #1b4435;
-  --accent-contrast: #fffdf8;
-  --gold: #b88b3a;
-  --lacquer: #9e3f2b;
-  --shelf-wood-top: #d6ad7a;
-  --shelf-wood-face: #a4703e;
-  --shelf-wood-edge: #774d26;
-  --shelf-shadow: rgba(45, 26, 8, 0.2);
-  --prose-quote-bg: #f3ede1;
-  --code-bg: #efe8da;
-  --pre-bg: #1e1b17;
-  --pre-ink: #f3ede2;
+  --bg-window: #f6f4ef;
+  --bg-view: #eeebe3;
+  --bg-card: #ffffff;
+  --border: #e3ded4;
+  --border-strong: #cbc4b5;
+
+  --ink: #1d1c1a;
+  --ink-secondary: #4a4640;
+  --ink-muted: #6e685f;
+
+  --contrast-bg: #1d1c1a;
+  --contrast-fg: #ffffff;
+
+  --accent: #1f5a47;
+  --accent-hover: #174637;
+  --accent-soft: #e6f0ec;
+  --accent-ink: #174637;
+  --accent-contrast: #ffffff;
+
+  --status-ok-bg: #e5f2ea;
+  --status-ok-ink: #185738;
+  --status-warn-bg: #f6eddc;
+  --status-warn-ink: #7a4b11;
+  --status-info-bg: #e7eff6;
+  --status-info-ink: #1e4b6e;
+  --status-danger-bg: #fae9e7;
+  --status-danger-ink: #8f281d;
+  --status-danger-border: #eabcb6;
+
+  --prose-quote-bg: #f1ede4;
+  --code-bg: #ede9df;
+  --pre-bg: #1d1b18;
+  --pre-ink: #f2ede3;
+  --figure-bg: #f7f5ef;
+
+  /* Compatibility aliases */
+  --paper-bg: var(--bg-window);
+  --paper-muted: var(--bg-view);
+  --card-bg: var(--bg-card);
+  --muted: var(--ink-muted);
+  --shelf-border: var(--border);
+  --accent-strong: var(--accent-ink);
   color-scheme: light;
 }
 
 [data-theme="sepia"] {
-  --paper-bg: #f1e6d2;
-  --paper-muted: #e6d7bd;
-  --card-bg: #f9f0e1;
-  --ink: #2e2216;
-  --muted: #6f5b45;
-  --shelf-border: #d7c3a1;
-  --accent: #8f4a28;
-  --accent-soft: #f0dfd1;
-  --accent-strong: #6c351a;
+  --bg-window: #f1e7d5;
+  --bg-view: #e7dac3;
+  --bg-card: #f9f2e4;
+  --border: #d9c8ae;
+  --border-strong: #c2ad8d;
+
+  --ink: #2b2117;
+  --ink-secondary: #534232;
+  --ink-muted: #75614d;
+
+  --contrast-bg: #2b2117;
+  --contrast-fg: #faf4e8;
+
+  --accent: #7f4324;
+  --accent-hover: #64331a;
+  --accent-soft: #eedfd0;
+  --accent-ink: #64331a;
   --accent-contrast: #fdf8ef;
-  --gold: #a67629;
-  --lacquer: #943924;
-  --shelf-wood-top: #c89c68;
-  --shelf-wood-face: #946131;
-  --shelf-wood-edge: #6a421e;
-  --shelf-shadow: rgba(54, 30, 8, 0.22);
+
+  --status-ok-bg: #e4ecdb;
+  --status-ok-ink: #274f29;
+  --status-warn-bg: #f3e2c4;
+  --status-warn-ink: #6e410d;
+  --status-info-bg: #e3e8ea;
+  --status-info-ink: #254860;
+  --status-danger-bg: #f5ded9;
+  --status-danger-ink: #84251a;
+  --status-danger-border: #ddb1a8;
+
   --prose-quote-bg: #eadcc4;
-  --code-bg: #e5d5b9;
+  --code-bg: #e4d4b9;
   --pre-bg: #261d15;
   --pre-ink: #f5ebdc;
+  --figure-bg: #f3ead8;
+
+  --paper-bg: var(--bg-window);
+  --paper-muted: var(--bg-view);
+  --card-bg: var(--bg-card);
+  --muted: var(--ink-muted);
+  --shelf-border: var(--border);
+  --accent-strong: var(--accent-ink);
   color-scheme: light;
 }
 
 [data-theme="night"] {
-  --paper-bg: #141210;
-  --paper-muted: #211d19;
-  --card-bg: #1b1815;
-  --ink: #ede6da;
-  --muted: #a69b8d;
-  --shelf-border: #312b24;
-  --accent: #5cb392;
-  --accent-soft: #1b3027;
-  --accent-strong: #8ed7ba;
-  --accent-contrast: #0e1612;
-  --gold: #d2a454;
-  --lacquer: #d97661;
-  --shelf-wood-top: #523b25;
-  --shelf-wood-face: #382718;
-  --shelf-wood-edge: #24190f;
-  --shelf-shadow: rgba(0, 0, 0, 0.52);
-  --prose-quote-bg: #221e1a;
-  --code-bg: #28231e;
-  --pre-bg: #0f0d0b;
+  --bg-window: #141413;
+  --bg-view: #1c1b19;
+  --bg-card: #22211e;
+  --border: #302e2a;
+  --border-strong: #44413b;
+
+  --ink: #ece8e0;
+  --ink-secondary: #c5bfb4;
+  --ink-muted: #989186;
+
+  --contrast-bg: #ece8e0;
+  --contrast-fg: #141413;
+
+  --accent: #63b092;
+  --accent-hover: #7bc2a6;
+  --accent-soft: #1d2f28;
+  --accent-ink: #8fd4b9;
+  --accent-contrast: #0f1713;
+
+  --status-ok-bg: #182b22;
+  --status-ok-ink: #79cca0;
+  --status-warn-bg: #2d2415;
+  --status-warn-ink: #ebb866;
+  --status-info-bg: #182734;
+  --status-info-ink: #7dbbe8;
+  --status-danger-bg: #321b19;
+  --status-danger-ink: #f0958b;
+  --status-danger-border: #5a2c27;
+
+  --prose-quote-bg: #211f1c;
+  --code-bg: #292622;
+  --pre-bg: #0f0e0d;
   --pre-ink: #eae3d7;
+  --figure-bg: #e8e4da;
+
+  --paper-bg: var(--bg-window);
+  --paper-muted: var(--bg-view);
+  --card-bg: var(--bg-card);
+  --muted: var(--ink-muted);
+  --shelf-border: var(--border);
+  --accent-strong: var(--accent-ink);
   color-scheme: dark;
 }
 
 @layer base {
   html {
-    background-color: var(--paper-bg);
+    background-color: var(--bg-window);
     color: var(--ink);
     font-family: "Noto Sans Myanmar", "Pyidaungsu", "Myanmar Text", system-ui,
       -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -111,10 +177,10 @@
   }
 
   body {
-    background-color: var(--paper-bg);
+    background-color: var(--bg-window);
     color: var(--ink);
     min-height: 100dvh;
-    transition: background-color 180ms ease, color 180ms ease;
+    transition: background-color 150ms ease, color 150ms ease;
   }
 
   button,
@@ -124,128 +190,75 @@
   }
 }
 
-/* Subtle paper grain & warm ambient light */
-.editorial-canvas {
-  background-image: radial-gradient(
-      ellipse 85% 40% at 50% 0%,
-      color-mix(in srgb, var(--accent) 5%, transparent),
-      transparent 70%
-    ),
-    radial-gradient(
-      circle at 15% 20%,
-      color-mix(in srgb, var(--gold) 5%, transparent),
-      transparent 45%
-    );
+/* Readest action buttons */
+.btn-contrast {
+  background-color: var(--contrast-bg);
+  color: var(--contrast-fg);
+  transition: opacity 150ms ease, background-color 150ms ease;
+}
+.btn-contrast:hover:not(:disabled) {
+  opacity: 0.9;
 }
 
-/* Tactile standing book spine & cover */
-.book-cover-frame {
+.btn-accent {
+  background-color: var(--accent);
+  color: var(--accent-contrast);
+  transition: background-color 150ms ease;
+}
+.btn-accent:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+}
+
+.btn-ghost {
+  background-color: transparent;
+  color: var(--ink);
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.btn-ghost:hover:not(:disabled) {
+  background-color: var(--bg-view);
+}
+
+/* Pure 2:3 editorial book cover frame (Apple Books + Readest classic) */
+.book-cover {
   position: relative;
-  aspect-ratio: 3 / 4.3;
-  border-radius: 0.35rem 0.65rem 0.65rem 0.35rem;
+  aspect-ratio: 2 / 3;
+  border-radius: 2px 6px 6px 2px;
   overflow: hidden;
-  transform-origin: bottom center;
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1);
-  box-shadow: -3px 6px 14px rgba(32, 20, 8, 0.14),
-    3px 12px 24px -8px var(--shelf-shadow);
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 8px rgba(20, 18, 14, 0.08), 0 1px 2px rgba(20, 18, 14, 0.06);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
-.group:hover .book-cover-frame,
-.book-cover-frame:hover {
-  transform: translateY(-6px) rotate(-0.6deg);
-  box-shadow: -5px 14px 24px rgba(32, 20, 8, 0.2),
-    4px 20px 30px -10px var(--shelf-shadow);
+.group:hover .book-cover,
+.book-cover:hover {
+  border-color: var(--border-strong);
+  box-shadow: 0 6px 16px rgba(20, 18, 14, 0.12), 0 2px 4px rgba(20, 18, 14, 0.08);
 }
 
-.book-cover-spine-overlay {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0.26) 0%,
-    rgba(0, 0, 0, 0.2) 3.5%,
-    rgba(255, 255, 255, 0.12) 6.5%,
-    rgba(0, 0, 0, 0.05) 11%,
-    transparent 16%,
-    transparent 96%,
-    rgba(255, 255, 255, 0.22) 100%
-  );
-}
-
-/* Linen cloth grain overlay for generated covers */
-.cloth-texture {
-  background-image: repeating-linear-gradient(
-      0deg,
-      rgba(255, 255, 255, 0.03) 0px,
-      rgba(255, 255, 255, 0.03) 1px,
-      transparent 1px,
-      transparent 3px
-    ),
-    repeating-linear-gradient(
-      90deg,
-      rgba(0, 0, 0, 0.04) 0px,
-      rgba(0, 0, 0, 0.04) 1px,
-      transparent 1px,
-      transparent 3px
-    );
-}
-
-/* Wooden shelf ledge beneath each bookshelf row */
-.wood-shelf-ledge {
-  position: relative;
-  height: 14px;
-  border-radius: 3px 3px 6px 6px;
-  background: linear-gradient(
-    180deg,
-    var(--shelf-wood-top) 0%,
-    var(--shelf-wood-face) 42%,
-    var(--shelf-wood-edge) 100%
-  );
-  box-shadow: 0 12px 20px -6px var(--shelf-shadow),
-    inset 0 1px 0 rgba(255, 245, 225, 0.35);
-}
-
-.wood-shelf-ledge::before {
-  content: "";
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  top: -5px;
-  height: 6px;
-  background: linear-gradient(
-    180deg,
-    transparent,
-    color-mix(in srgb, var(--shelf-wood-edge) 24%, transparent)
-  );
-  pointer-events: none;
-}
-
-/* Cloth Cover Palettes */
+/* Flat solid cloth cover palettes (zero gradients) */
 .cover-palette-jade {
-  background: linear-gradient(155deg, #2b6450 0%, #1b4335 100%);
-  color: #f6efe1;
+  background-color: #265142;
+  color: #f6f3eb;
 }
 .cover-palette-lacquer {
-  background: linear-gradient(155deg, #8b3526 0%, #5e2016 100%);
-  color: #faf0e4;
+  background-color: #773226;
+  color: #f6f3eb;
 }
 .cover-palette-indigo {
-  background: linear-gradient(155deg, #2d4063 0%, #1b2842 100%);
-  color: #eef3fa;
+  background-color: #293954;
+  color: #f6f3eb;
 }
 .cover-palette-ochre {
-  background: linear-gradient(155deg, #986b28 0%, #6d4916 100%);
-  color: #fbf5e8;
+  background-color: #7d5b28;
+  color: #f6f3eb;
 }
 .cover-palette-plum {
-  background: linear-gradient(155deg, #5d3654 0%, #3d2138 100%);
-  color: #f9eef6;
+  background-color: #53334c;
+  color: #f6f3eb;
 }
 .cover-palette-teak {
-  background: linear-gradient(155deg, #6b4c32 0%, #48311e 100%);
-  color: #f7efe3;
+  background-color: #5d4531;
+  color: #f6f3eb;
 }
 
 /* Burmese Editorial Reader Prose */
@@ -276,26 +289,26 @@
 }
 
 .reader-prose h1 {
-  font-size: 1.48em;
+  font-size: 1.44em;
 }
 .reader-prose h2 {
-  font-size: 1.28em;
+  font-size: 1.24em;
   padding-bottom: 0.35em;
-  border-bottom: 1px solid var(--shelf-border);
+  border-bottom: 1px solid var(--border);
 }
 .reader-prose h3 {
-  font-size: 1.12em;
+  font-size: 1.1em;
 }
 
 .reader-prose p {
   margin-top: 0;
-  margin-bottom: 1.32em;
+  margin-bottom: 1.3em;
 }
 
 .reader-prose ul,
 .reader-prose ol {
   margin-top: 0.4em;
-  margin-bottom: 1.35em;
+  margin-bottom: 1.3em;
   padding-left: 1.5em;
 }
 
@@ -308,16 +321,16 @@
 }
 
 .reader-prose li {
-  margin-bottom: 0.55em;
+  margin-bottom: 0.5em;
 }
 
 .reader-prose blockquote {
-  margin: 1.45em 0;
-  padding: 0.85em 1.2em;
-  border-left: 3.5px solid var(--accent);
+  margin: 1.4em 0;
+  padding: 0.8em 1.15em;
+  border-left: 3px solid var(--accent);
   background-color: var(--prose-quote-bg);
-  border-radius: 0 0.75rem 0.75rem 0;
-  color: color-mix(in srgb, var(--ink) 88%, var(--muted));
+  border-radius: 0 6px 6px 0;
+  color: var(--ink-secondary);
 }
 
 .reader-prose blockquote p:last-child {
@@ -327,15 +340,15 @@
 .reader-prose code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.86em;
-  padding: 0.14em 0.4em;
-  border-radius: 0.35rem;
+  padding: 0.14em 0.38em;
+  border-radius: 4px;
   background-color: var(--code-bg);
 }
 
 .reader-prose pre {
-  margin: 1.5em 0;
+  margin: 1.45em 0;
   padding: 1rem 1.15rem;
-  border-radius: 0.85rem;
+  border-radius: 8px;
   background-color: var(--pre-bg);
   color: var(--pre-ink);
   overflow-x: auto;
@@ -361,18 +374,18 @@
   max-width: 100%;
   height: auto;
   margin: 1.75em auto;
-  border-radius: 0.85rem;
-  border: 1px solid var(--shelf-border);
-  background-color: #f8f5ec;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background-color: var(--figure-bg);
   padding: 0.35rem;
   cursor: zoom-in;
 }
 
 .reader-prose hr {
   border: 0;
-  border-top: 1px solid var(--shelf-border);
+  border-top: 1px solid var(--border);
   margin: 2.2em auto;
-  width: 38%;
+  width: 36%;
 }
 
 .reader-prose table {
@@ -384,12 +397,47 @@
 
 .reader-prose th,
 .reader-prose td {
-  border: 1px solid var(--shelf-border);
+  border: 1px solid var(--border);
   padding: 0.6em 0.75em;
   text-align: left;
 }
 
 .reader-prose th {
-  background-color: var(--paper-muted);
+  background-color: var(--bg-view);
   font-weight: 600;
+}
+
+/* Mobile-first Tap-to-Note mode (zero OS selection popup overlap) */
+.reader-prose.annotate-mode {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.reader-prose.annotate-mode p,
+.reader-prose.annotate-mode blockquote,
+.reader-prose.annotate-mode li,
+.reader-prose.annotate-mode h1,
+.reader-prose.annotate-mode h2,
+.reader-prose.annotate-mode h3,
+.reader-prose.annotate-mode h4 {
+  cursor: pointer;
+  border-radius: 6px;
+  padding-inline: 8px;
+  margin-inline: -8px;
+  border-left: 2px solid transparent;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.reader-prose.annotate-mode p:hover,
+.reader-prose.annotate-mode blockquote:hover,
+.reader-prose.annotate-mode li:hover,
+.reader-prose.annotate-mode h1:hover,
+.reader-prose.annotate-mode h2:hover,
+.reader-prose.annotate-mode h3:hover,
+.reader-prose.annotate-mode h4:hover,
+.reader-prose.annotate-mode p:active,
+.reader-prose.annotate-mode blockquote:active,
+.reader-prose.annotate-mode li:active {
+  background-color: var(--accent-soft);
+  border-left-color: var(--accent);
 }

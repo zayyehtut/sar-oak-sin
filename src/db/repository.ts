@@ -1,5 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, lte, sql } from "drizzle-orm";
-import { NotFoundError } from "@/lib/errors";
+import { MAX_INVITED_MEMBERS } from "@/lib/config";
+import {
+  ConflictError,
+  NotFoundError,
+  SarOakError,
+  ValidationError,
+} from "@/lib/errors";
 import type { AppDb } from "./index";
 import {
   assets,
@@ -7,6 +14,7 @@ import {
   chapters,
   chunks,
   glossaryTerms,
+  invitedMembers,
   pendingUploads,
   readerNotes,
   type AssetRow,
@@ -21,6 +29,7 @@ import {
   type CoverPalette,
   type GlossaryTermKind,
   type GlossaryTermRow,
+  type InvitedMemberRow,
   type PendingUploadRow,
   type ReaderNoteRow,
   type ReaderNoteStatus,
@@ -766,3 +775,98 @@ export async function deleteReaderNote(
     .returning({ id: readerNotes.id });
   return deleted.length > 0;
 }
+
+const EMAIL_SIMPLE_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export async function listInvitedMembers(db: AppDb): Promise<InvitedMemberRow[]> {
+  return db
+    .select()
+    .from(invitedMembers)
+    .orderBy(asc(invitedMembers.createdAt));
+}
+
+export async function isEmailInvited(
+  db: AppDb,
+  email: string
+): Promise<boolean> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  const rows = await db
+    .select({ id: invitedMembers.id })
+    .from(invitedMembers)
+    .where(sql`lower(${invitedMembers.email}) = ${normalized}`)
+    .limit(1);
+  return rows.length > 0;
+}
+
+export async function addInvitedMember(
+  db: AppDb,
+  input: {
+    email: string;
+    label?: string;
+    invitedBy: string;
+    maxInvited?: number;
+  }
+): Promise<InvitedMemberRow> {
+  const email = input.email.trim().toLowerCase();
+  if (!email || email.length > 200 || !EMAIL_SIMPLE_RE.test(email)) {
+    throw new ValidationError("Please enter a valid Google email address.");
+  }
+
+  const label = (input.label ?? "").trim();
+  if (label.length > 60) {
+    throw new ValidationError("Nickname must be 60 characters or fewer.");
+  }
+
+  const maxInvited = input.maxInvited ?? MAX_INVITED_MEMBERS;
+
+  return db.transaction(async (tx) => {
+    const existing = await tx
+      .select({ id: invitedMembers.id })
+      .from(invitedMembers)
+      .where(sql`lower(${invitedMembers.email}) = ${email}`)
+      .limit(1);
+
+    if (existing.length > 0) {
+      throw new ConflictError("This email is already invited.");
+    }
+
+    const [agg] = await tx
+      .select({ cnt: sql<number>`count(*)::int` })
+      .from(invitedMembers);
+
+    const currentCount = Number(agg?.cnt ?? 0);
+    if (currentCount >= maxInvited) {
+      throw new SarOakError(
+        `All ${maxInvited} friend invite slots are full (maximum ${maxInvited + 1} users including Super Admin).`,
+        409,
+        "invite_limit_reached"
+      );
+    }
+
+    const [inserted] = await tx
+      .insert(invitedMembers)
+      .values({
+        id: randomUUID(),
+        email,
+        label,
+        invitedBy: input.invitedBy.trim().toLowerCase(),
+        createdAt: new Date(),
+      })
+      .returning();
+
+    return inserted!;
+  });
+}
+
+export async function removeInvitedMember(
+  db: AppDb,
+  id: string
+): Promise<boolean> {
+  const deleted = await db
+    .delete(invitedMembers)
+    .where(eq(invitedMembers.id, id))
+    .returning({ id: invitedMembers.id });
+  return deleted.length > 0;
+}
+
