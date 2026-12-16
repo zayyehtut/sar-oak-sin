@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -9,6 +9,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Highlighter,
   Languages,
   List,
   Loader2,
@@ -25,6 +26,7 @@ import {
   type ReaderNoteState,
 } from "@/components/ReaderNoteCard";
 import { ThemeSwatches } from "@/components/ThemeSwatches";
+import { HighlightActionBar } from "@/components/reader/HighlightActionBar";
 import { MemoizedProse } from "@/components/reader/MemoizedProse";
 import { NoteComposerSheet } from "@/components/reader/NoteComposerSheet";
 import {
@@ -42,6 +44,23 @@ import {
   saveChapterOffline,
 } from "@/lib/offline-idb";
 import {
+  applyCustomHighlight,
+  clearCustomHighlight,
+  collectBlockTextNodes,
+  computeFallbackOverlayRects,
+  computeNextTapRange,
+  createRangeFromOffsets,
+  extractContextWindow,
+  extractTokenRangeText,
+  findHighlightableBlock,
+  nudgeTokenRange,
+  resolveTapTokenIndex,
+  segmentBlockTokens,
+  type BlockTextMap,
+  type HighlightOverlayRect,
+  type WordToken,
+} from "@/lib/reader-highlight";
+import {
   setFontSizePref,
   setLineHeightPref,
   setThemePref,
@@ -50,6 +69,16 @@ import {
 
 export type ReaderNoteType = ReaderNoteKind;
 export type ReaderNoteStatus = ReaderNoteState;
+
+interface ActiveTapHighlight {
+  blockEl: HTMLElement;
+  map: BlockTextMap;
+  tokens: WordToken[];
+  startIdx: number;
+  endIdx: number;
+  selectedText: string;
+  contextSnippet: string;
+}
 
 export interface ReaderNoteClientItem {
   id: string;
@@ -113,6 +142,7 @@ export function ReaderClient({
 }: ReaderClientProps) {
   const { lang, t } = useUiLang();
   const proseRef = useRef<HTMLElement | null>(null);
+  const proseWrapRef = useRef<HTMLDivElement | null>(null);
   const lightboxRef = useRef<LightboxState | null>(null);
   const wasSelectingRef = useRef(false);
   const { theme, fontSize, lineHeight } = useReaderPrefs();
@@ -140,8 +170,11 @@ export function ReaderClient({
   } | null>(null);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
 
-  // Tap-to-Note mode (zero OS conflict on mobile) + Top-Docked Selection fallback
+  // Two-Tap Highlight mode (zero OS selection popup overlap on mobile) + Desktop Selection Bar
   const [annotateMode, setAnnotateMode] = useState(false);
+  const [tapHighlight, setTapHighlight] = useState<ActiveTapHighlight | null>(null);
+  const [tapHistory, setTapHistory] = useState<ActiveTapHighlight[]>([]);
+  const [fallbackRects, setFallbackRects] = useState<HighlightOverlayRect[]>([]);
   const [notes, setNotes] = useState<ReaderNoteClientItem[]>(initialNotes);
   const [selectionDraft, setSelectionDraft] = useState<{
     selectedText: string;
@@ -339,6 +372,97 @@ export function ReaderClient({
     };
   }, [activeHtml, composerOpen, annotateMode]);
 
+  const clearTapHighlightState = useCallback(() => {
+    clearCustomHighlight();
+    setTapHighlight(null);
+    setTapHistory([]);
+    setFallbackRects([]);
+  }, []);
+
+  // Paint Two-Tap word highlight via CSS Custom Highlight API (with DOMRect fallback)
+  useEffect(() => {
+    clearCustomHighlight();
+    let cancelled = false;
+    let rafId: number | null = null;
+
+    if (
+      !annotateMode ||
+      !tapHighlight ||
+      !tapHighlight.blockEl.isConnected
+    ) {
+      rafId = window.requestAnimationFrame(() => {
+        if (!cancelled) {
+          setFallbackRects((prev) => (prev.length === 0 ? prev : []));
+        }
+      });
+      return () => {
+        cancelled = true;
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+      };
+    }
+
+    const computeRangeForHighlight = () => {
+      const { map, tokens, startIdx, endIdx, blockEl } = tapHighlight;
+      if (!blockEl.isConnected || tokens.length === 0) return null;
+      const lo = Math.max(
+        0,
+        Math.min(tokens.length - 1, Math.min(startIdx, endIdx))
+      );
+      const hi = Math.max(
+        0,
+        Math.min(tokens.length - 1, Math.max(startIdx, endIdx))
+      );
+      const startTok = tokens[lo];
+      const endTok = tokens[hi];
+      if (!startTok || !endTok) return null;
+      return createRangeFromOffsets(map, startTok.start, endTok.end);
+    };
+
+    const paint = () => {
+      if (cancelled) return;
+      const range = computeRangeForHighlight();
+      if (!range) {
+        clearCustomHighlight();
+        setFallbackRects((prev) => (prev.length === 0 ? prev : []));
+        return;
+      }
+      if (applyCustomHighlight(range)) {
+        setFallbackRects((prev) => (prev.length === 0 ? prev : []));
+        return;
+      }
+      if (proseWrapRef.current) {
+        setFallbackRects(
+          computeFallbackOverlayRects(range, proseWrapRef.current)
+        );
+      }
+    };
+
+    const initialRange = computeRangeForHighlight();
+    const paintedSync = initialRange ? applyCustomHighlight(initialRange) : false;
+
+    if (paintedSync) {
+      rafId = window.requestAnimationFrame(() => {
+        if (!cancelled) {
+          setFallbackRects((prev) => (prev.length === 0 ? prev : []));
+        }
+      });
+    } else {
+      rafId = window.requestAnimationFrame(paint);
+    }
+
+    const onResize = () => {
+      if (!cancelled) paint();
+    };
+    window.addEventListener("resize", onResize);
+
+    return () => {
+      cancelled = true;
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", onResize);
+      clearCustomHighlight();
+    };
+  }, [annotateMode, tapHighlight, fontSize, lineHeight, activeHtml]);
+
   function closeLightbox() {
     setLightbox((prev) => {
       prev?.revoke?.();
@@ -346,7 +470,7 @@ export function ReaderClient({
     });
   }
 
-  // Close overlays on Escape
+  // Close overlays on Escape, then clear active highlight / exit highlight mode
   useEffect(() => {
     if (
       !lightbox &&
@@ -354,26 +478,61 @@ export function ReaderClient({
       !glossaryOpen &&
       !notesOpen &&
       !aaOpen &&
-      !composerOpen
+      !composerOpen &&
+      !tapHighlight &&
+      !annotateMode
     ) {
       return;
     }
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
+      if (e.key !== "Escape") return;
+      if (
+        lightbox ||
+        tocOpen ||
+        glossaryOpen ||
+        notesOpen ||
+        aaOpen ||
+        composerOpen
+      ) {
         closeLightbox();
         setTocOpen(false);
         setGlossaryOpen(false);
         setNotesOpen(false);
         setAaOpen(false);
-        setComposerOpen(false);
+        if (composerOpen) {
+          setComposerOpen(false);
+          if (annotateMode) setSelectionDraft(null);
+        }
+        return;
+      }
+      if (tapHighlight) {
+        clearTapHighlightState();
+        return;
+      }
+      if (annotateMode) {
+        setAnnotateMode(false);
+        clearTapHighlightState();
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [lightbox, tocOpen, glossaryOpen, notesOpen, aaOpen, composerOpen]);
+  }, [
+    lightbox,
+    tocOpen,
+    glossaryOpen,
+    notesOpen,
+    aaOpen,
+    composerOpen,
+    tapHighlight,
+    annotateMode,
+    clearTapHighlightState,
+  ]);
 
   async function handleSwitchView(next: "my" | "en") {
     setOriginalError(null);
+    clearTapHighlightState();
+    setSelectionDraft(null);
+    window.getSelection()?.removeAllRanges();
     if (next === "my") {
       setViewMode("my");
       return;
@@ -450,6 +609,10 @@ export function ReaderClient({
   }
 
   function handleProsePointerDown() {
+    if (annotateMode) {
+      wasSelectingRef.current = false;
+      return;
+    }
     const sel = window.getSelection();
     wasSelectingRef.current = Boolean(sel && sel.toString().trim().length > 0);
   }
@@ -464,6 +627,72 @@ export function ReaderClient({
     setComposerOpen(true);
   }
 
+  function buildTapHighlightState(
+    blockEl: HTMLElement,
+    map: BlockTextMap,
+    tokens: WordToken[],
+    startIdx: number,
+    endIdx: number
+  ): ActiveTapHighlight | null {
+    const { selectedText, startOffset, endOffset } = extractTokenRangeText(
+      map.fullText,
+      tokens,
+      { startIdx, endIdx },
+      600
+    );
+    if (!selectedText) return null;
+    const contextSnippet = extractContextWindow(
+      map.fullText,
+      startOffset,
+      endOffset,
+      320
+    );
+    return {
+      blockEl,
+      map,
+      tokens,
+      startIdx: Math.min(startIdx, endIdx),
+      endIdx: Math.max(startIdx, endIdx),
+      selectedText,
+      contextSnippet,
+    };
+  }
+
+  function handleNudgeHighlight(edge: "start" | "end") {
+    if (!tapHighlight) return;
+    const delta: -1 | 1 = edge === "start" ? -1 : 1;
+    const nextRange = nudgeTokenRange(
+      tapHighlight.tokens.length,
+      { startIdx: tapHighlight.startIdx, endIdx: tapHighlight.endIdx },
+      edge,
+      delta
+    );
+    if (
+      nextRange.startIdx === tapHighlight.startIdx &&
+      nextRange.endIdx === tapHighlight.endIdx
+    ) {
+      return;
+    }
+    const nextState = buildTapHighlightState(
+      tapHighlight.blockEl,
+      tapHighlight.map,
+      tapHighlight.tokens,
+      nextRange.startIdx,
+      nextRange.endIdx
+    );
+    if (!nextState) return;
+    setTapHistory((prev) => [...prev.slice(-19), tapHighlight]);
+    setTapHighlight(nextState);
+  }
+
+  function handleUndoHighlight() {
+    if (tapHistory.length === 0) return;
+    const previous = tapHistory[tapHistory.length - 1];
+    if (!previous) return;
+    setTapHistory((prev) => prev.slice(0, -1));
+    setTapHighlight(previous.blockEl.isConnected ? previous : null);
+  }
+
   function handleProseClick(e: React.MouseEvent<HTMLElement>) {
     const target = e.target as HTMLElement | null;
     if (!target) return;
@@ -473,24 +702,71 @@ export function ReaderClient({
       return;
     }
 
+    if (annotateMode) {
+      if (target.closest("button, pre, summary, details, input, textarea")) {
+        return;
+      }
+      if (target.closest("a")) {
+        e.preventDefault();
+      }
+      if (!proseRef.current) return;
+
+      const block = findHighlightableBlock(target, proseRef.current);
+      if (!block) return;
+
+      const sameBlock = Boolean(tapHighlight && tapHighlight.blockEl === block);
+      const map =
+        sameBlock && tapHighlight
+          ? tapHighlight.map
+          : collectBlockTextNodes(block);
+      const tokens =
+        sameBlock && tapHighlight
+          ? tapHighlight.tokens
+          : segmentBlockTokens(map.fullText, viewMode);
+      if (tokens.length === 0) return;
+
+      const tappedIdx = resolveTapTokenIndex(
+        block,
+        map,
+        tokens,
+        e.clientX,
+        e.clientY
+      );
+      if (tappedIdx < 0) return;
+
+      const currentRange = tapHighlight
+        ? { startIdx: tapHighlight.startIdx, endIdx: tapHighlight.endIdx }
+        : null;
+      const nextRange = computeNextTapRange(currentRange, tappedIdx, sameBlock);
+
+      if (!nextRange) {
+        clearTapHighlightState();
+        return;
+      }
+
+      const nextState = buildTapHighlightState(
+        block,
+        map,
+        tokens,
+        nextRange.startIdx,
+        nextRange.endIdx
+      );
+      if (!nextState) {
+        clearTapHighlightState();
+        return;
+      }
+
+      if (tapHighlight) {
+        setTapHistory((prev) => [...prev.slice(-19), tapHighlight]);
+      }
+      setTapHighlight(nextState);
+      return;
+    }
+
     if (
       target.closest("a, button, pre, code, summary, details, input, textarea")
     ) {
       return;
-    }
-
-    if (annotateMode && proseRef.current) {
-      const block = target.closest("p, blockquote, li, h1, h2, h3, h4");
-      if (block && proseRef.current.contains(block)) {
-        const raw = (block.textContent ?? "").replace(/\s+/g, " ").trim();
-        if (raw.length >= 2) {
-          openComposerWithDraft({
-            selectedText: raw.slice(0, 260),
-            contextSnippet: raw.slice(0, 320),
-          });
-          return;
-        }
-      }
     }
 
     const selection = window.getSelection();
@@ -543,6 +819,7 @@ export function ReaderClient({
       setNoteCreatedPrompt(data.copyPrompt ?? null);
       setComposerOpen(false);
       setAnnotateMode(false);
+      clearTapHighlightState();
       setSelectionDraft(null);
       window.getSelection()?.removeAllRanges();
       setNotesOpen(true);
@@ -677,15 +954,18 @@ export function ReaderClient({
           </div>
 
           <div className="flex items-center gap-1">
-            {/* Mobile-Friendly Tap-to-Note Toggle */}
+            {/* Mobile-Friendly Two-Tap Word Highlight Toggle */}
             <button
               type="button"
               aria-pressed={annotateMode}
               aria-label={t.noteModeLabel}
               title={t.noteModeLabel}
               onClick={() => {
-                setAnnotateMode((v) => !v);
+                const next = !annotateMode;
+                setAnnotateMode(next);
+                clearTapHighlightState();
                 setSelectionDraft(null);
+                window.getSelection()?.removeAllRanges();
               }}
               className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors duration-150 ${
                 annotateMode
@@ -693,7 +973,7 @@ export function ReaderClient({
                   : "text-[var(--ink-muted)] hover:bg-[var(--bg-view)] hover:text-[var(--ink)]"
               }`}
             >
-              <MessageSquarePlus className="h-4 w-4" />
+              <Highlighter className="h-4 w-4" />
               <span className="hidden md:inline">{t.noteModeLabel}</span>
             </button>
 
@@ -741,14 +1021,19 @@ export function ReaderClient({
           </div>
         </div>
 
-        {/* Slim Tap-to-Note Banner */}
+        {/* Slim Two-Tap Highlight Mode Banner */}
         {annotateMode ? (
           <div className="border-t border-[var(--border)] bg-[var(--accent-soft)] px-4 py-2 text-xs text-[var(--accent-ink)]">
             <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
-              <span className="font-medium">{t.noteModeHint}</span>
+              <span className="font-medium">
+                {tapHighlight ? t.noteModeExtendHint : t.noteModeHint}
+              </span>
               <button
                 type="button"
-                onClick={() => setAnnotateMode(false)}
+                onClick={() => {
+                  setAnnotateMode(false);
+                  clearTapHighlightState();
+                }}
                 className="shrink-0 rounded-md bg-[var(--bg-card)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)] border border-[var(--border)]"
               >
                 {t.noteModeDone}
@@ -758,7 +1043,7 @@ export function ReaderClient({
         ) : null}
       </header>
 
-      {/* Top-Docked Contextual Selection Bar (zero overlap with Android Touch-to-Search at bottom) */}
+      {/* Top-Docked Contextual Selection Bar (desktop / manual drag selection) */}
       {!annotateMode && selectionDraft && !composerOpen ? (
         <div
           role="region"
@@ -806,9 +1091,12 @@ export function ReaderClient({
       <main
         onPointerDown={handleProsePointerDown}
         onClick={handleProseClick}
-        className={`mx-auto max-w-[66ch] px-5 pb-28 sm:px-8 ${
+        onContextMenu={(e) => {
+          if (annotateMode) e.preventDefault();
+        }}
+        className={`mx-auto max-w-[66ch] px-5 sm:px-8 ${
           annotateMode ? "pt-28 sm:pt-32" : "pt-20 sm:pt-24"
-        }`}
+        } ${annotateMode && tapHighlight ? "pb-36" : "pb-28"}`}
       >
         {/* Clean Editorial Chapter Masthead */}
         <div className="mb-7 space-y-2 border-b border-[var(--border)] pb-5">
@@ -916,13 +1204,34 @@ export function ReaderClient({
             <span>{originalError}</span>
           </div>
         ) : activeHtml ? (
-          <MemoizedProse
-            proseRef={proseRef}
-            html={activeHtml}
-            fontSize={fontSize}
-            lineHeight={lineHeight}
-            annotateMode={annotateMode}
-          />
+          <div ref={proseWrapRef} className="relative">
+            {fallbackRects.length > 0 ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+              >
+                {fallbackRects.map((rect, idx) => (
+                  <span
+                    key={idx}
+                    className="absolute rounded-[2px] bg-[var(--highlight-bg)]"
+                    style={{
+                      top: `${rect.top}px`,
+                      left: `${rect.left}px`,
+                      width: `${rect.width}px`,
+                      height: `${rect.height}px`,
+                    }}
+                  />
+                ))}
+              </div>
+            ) : null}
+            <MemoizedProse
+              proseRef={proseRef}
+              html={activeHtml}
+              fontSize={fontSize}
+              lineHeight={lineHeight}
+              annotateMode={annotateMode}
+            />
+          </div>
         ) : (
           <div className="rounded-lg border border-dashed border-[var(--border-strong)] p-8 text-center text-sm text-[var(--ink-muted)]">
             {lang === "my"
@@ -987,31 +1296,52 @@ export function ReaderClient({
         </footer>
       </main>
 
-      {/* Collapsible Bottom Bar */}
-      <div
-        className={`fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border)] bg-[var(--bg-window)] transition-transform duration-200 pb-[env(safe-area-inset-bottom)] ${
-          chromeVisible ? "translate-y-0" : "translate-y-full"
-        }`}
-      >
-        <div className="mx-auto flex h-10 max-w-3xl items-center justify-between px-4 text-xs text-[var(--ink-muted)] sm:px-6">
-          <span>
-            Ch. {chapter.chapterIndex} / {book.totalChapters}
-          </span>
-          {offlineSaved ? (
-            <span className="inline-flex items-center gap-1 text-[11px] text-[var(--ink-muted)]">
-              <Check className="h-3 w-3 text-[var(--status-ok-ink)]" />
-              <span>{t.offlineSaved}</span>
+      {/* Collapsible Bottom Reading Bar OR Two-Tap Highlight Action Bar */}
+      {annotateMode && tapHighlight && !composerOpen ? (
+        <HighlightActionBar
+          selectedText={tapHighlight.selectedText}
+          lang={lang}
+          addNoteLabel={t.addNoteAction}
+          canExpandStart={tapHighlight.startIdx > 0}
+          canExpandEnd={tapHighlight.endIdx < tapHighlight.tokens.length - 1}
+          canUndo={tapHistory.length > 0}
+          onExpandStart={() => handleNudgeHighlight("start")}
+          onExpandEnd={() => handleNudgeHighlight("end")}
+          onUndo={handleUndoHighlight}
+          onClear={clearTapHighlightState}
+          onAddNote={() =>
+            openComposerWithDraft({
+              selectedText: tapHighlight.selectedText,
+              contextSnippet: tapHighlight.contextSnippet,
+            })
+          }
+        />
+      ) : (
+        <div
+          className={`fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border)] bg-[var(--bg-window)] transition-transform duration-200 pb-[env(safe-area-inset-bottom)] ${
+            chromeVisible ? "translate-y-0" : "translate-y-full"
+          }`}
+        >
+          <div className="mx-auto flex h-10 max-w-3xl items-center justify-between px-4 text-xs text-[var(--ink-muted)] sm:px-6">
+            <span>
+              Ch. {chapter.chapterIndex} / {book.totalChapters}
             </span>
-          ) : (
-            <span className="hidden sm:inline text-[11px]">
-              {lang === "my"
-                ? "စာမျက်နှာကို နှိပ်ပြီး ဘားဖျောက်နိုင်ပါတယ်"
-                : "Tap page to toggle controls"}
-            </span>
-          )}
-          <span className="tabular-nums">{scrollPct}%</span>
+            {offlineSaved ? (
+              <span className="inline-flex items-center gap-1 text-[11px] text-[var(--ink-muted)]">
+                <Check className="h-3 w-3 text-[var(--status-ok-ink)]" />
+                <span>{t.offlineSaved}</span>
+              </span>
+            ) : (
+              <span className="hidden sm:inline text-[11px]">
+                {lang === "my"
+                  ? "စာမျက်နှာကို နှိပ်ပြီး ဘားဖျောက်နိုင်ပါတယ်"
+                  : "Tap page to toggle controls"}
+              </span>
+            )}
+            <span className="tabular-nums">{scrollPct}%</span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Note Composer Sheet */}
       {composerOpen && selectionDraft ? (
@@ -1024,7 +1354,12 @@ export function ReaderClient({
           t={t}
           saving={noteSaving}
           error={noteError}
-          onClose={() => setComposerOpen(false)}
+          onClose={() => {
+            setComposerOpen(false);
+            if (annotateMode) {
+              setSelectionDraft(null);
+            }
+          }}
           onSave={handleSaveNote}
         />
       ) : null}
@@ -1181,16 +1516,18 @@ export function ReaderClient({
             type="button"
             onClick={() => {
               setNotesOpen(false);
-              setAnnotateMode(true);
+              clearTapHighlightState();
               setSelectionDraft(null);
+              window.getSelection()?.removeAllRanges();
+              setAnnotateMode(true);
             }}
             className="btn-contrast flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs font-semibold"
           >
-            <MessageSquarePlus className="h-4 w-4" />
+            <Highlighter className="h-4 w-4" />
             <span>
               {lang === "my"
-                ? "စာပိုဒ်တစ်ခုကို တို့ထိပြီး မှတ်ချက်ထည့်မယ်"
-                : "Tap a Paragraph to Add Note"}
+                ? "စကားလုံး Highlight တားပြီး မှတ်ချက်ထည့်မယ်"
+                : "Highlight Words to Add Note"}
             </span>
           </button>
 
@@ -1208,8 +1545,8 @@ export function ReaderClient({
           {notes.length === 0 ? (
             <p className="py-6 text-center text-xs leading-relaxed text-[var(--ink-muted)]">
               {lang === "my"
-                ? "ဒီအခန်းအတွက် မှတ်ချက် မရှိသေးပါ။ အပေါ်က ခလုတ်ကို နှိပ်ပြီး ကြိုက်တဲ့စာပိုဒ်ကို တို့ထိ မှတ်ချက်ပေးနိုင်ပါတယ်။"
-                : "No notes in this chapter yet. Tap the button above and touch any paragraph to leave a note."}
+                ? "ဒီအခန်းအတွက် မှတ်ချက် မရှိသေးပါ။ အပေါ်က ခလုတ်ကို နှိပ်ပြီး ပြင်ချင်တဲ့ စကားလုံးကို တို့ထိ Highlight တားနိုင်ပါတယ်။"
+                : "No notes in this chapter yet. Tap the button above, then tap any word or phrase to highlight and leave feedback."}
             </p>
           ) : (
             <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden">

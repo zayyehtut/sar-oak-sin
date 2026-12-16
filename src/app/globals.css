@@ -73,6 +73,9 @@
   --muted: var(--ink-muted);
   --shelf-border: var(--border);
   --accent-strong: var(--accent-ink);
+  --highlight-bg: rgba(242, 198, 72, 0.44);
+  --highlight-ink: #1d1c1a;
+  --highlight-swatch: #d99b18;
   color-scheme: light;
 }
 
@@ -118,6 +121,9 @@
   --muted: var(--ink-muted);
   --shelf-border: var(--border);
   --accent-strong: var(--accent-ink);
+  --highlight-bg: rgba(217, 155, 38, 0.36);
+  --highlight-ink: #2b2117;
+  --highlight-swatch: #b87b14;
   color-scheme: light;
 }
 
@@ -163,6 +169,9 @@
   --muted: var(--ink-muted);
   --shelf-border: var(--border);
   --accent-strong: var(--accent-ink);
+  --highlight-bg: rgba(235, 184, 102, 0.34);
+  --highlight-ink: #fdf6e7;
+  --highlight-swatch: #e0a846;
   color-scheme: dark;
 }
 
@@ -407,10 +416,17 @@
   font-weight: 600;
 }
 
-/* Mobile-first Tap-to-Note mode (zero OS selection popup overlap) */
-.reader-prose.annotate-mode {
+/* Two-Tap Word Highlight Mode (CSS Custom Highlight + zero OS selection popup) */
+::highlight(sar-oak-highlight) {
+  background-color: var(--highlight-bg);
+  color: var(--highlight-ink);
+}
+
+.reader-prose.annotate-mode,
+.reader-prose.annotate-mode * {
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .reader-prose.annotate-mode p,
@@ -419,25 +435,9 @@
 .reader-prose.annotate-mode h1,
 .reader-prose.annotate-mode h2,
 .reader-prose.annotate-mode h3,
-.reader-prose.annotate-mode h4 {
+.reader-prose.annotate-mode h4,
+.reader-prose.annotate-mode td,
+.reader-prose.annotate-mode th {
   cursor: pointer;
-  border-radius: 6px;
-  padding-inline: 8px;
-  margin-inline: -8px;
-  border-left: 2px solid transparent;
-  transition: background-color 150ms ease, border-color 150ms ease;
 }
 
-.reader-prose.annotate-mode p:hover,
-.reader-prose.annotate-mode blockquote:hover,
-.reader-prose.annotate-mode li:hover,
-.reader-prose.annotate-mode h1:hover,
-.reader-prose.annotate-mode h2:hover,
-.reader-prose.annotate-mode h3:hover,
-.reader-prose.annotate-mode h4:hover,
-.reader-prose.annotate-mode p:active,
-.reader-prose.annotate-mode blockquote:active,
-.reader-prose.annotate-mode li:active {
-  background-color: var(--accent-soft);
-  border-left-color: var(--accent);
-}

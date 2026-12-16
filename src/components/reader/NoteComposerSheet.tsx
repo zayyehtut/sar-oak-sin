@@ -96,8 +96,8 @@ export function NoteComposerSheet({
               className="text-xs font-medium text-[var(--ink-muted)]"
             >
               {lang === "my"
-                ? "ရွေးချယ်ထားသော စာသား (လိုသလောက် တည်းဖြတ်နိုင်သည်)"
-                : "Target phrase (trim to exact word or sentence)"}
+                ? "Highlight တားထားသော စာသား"
+                : "Highlighted phrase"}
             </label>
             <span className="text-[11px] text-[var(--ink-muted)]">
               {quoteText.length}/600
@@ -110,7 +110,7 @@ export function NoteComposerSheet({
             rows={2}
             value={quoteText}
             onChange={(e) => setQuoteText(e.target.value)}
-            className="w-full rounded-lg border border-[var(--border)] border-l-[3px] border-l-[var(--accent)] bg-[var(--bg-window)] px-3 py-2 text-xs sm:text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+            className="w-full rounded-lg border border-[var(--border)] border-l-[3px] border-l-[var(--highlight-swatch)] bg-[var(--bg-window)] px-3 py-2 text-xs sm:text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
           />
         </div>
 
