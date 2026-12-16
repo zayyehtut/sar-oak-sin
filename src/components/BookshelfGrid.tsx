@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   BookOpen,
   BookPlus,
+  Download,
   Search,
   Settings2,
   Sparkles,
@@ -21,6 +22,7 @@ export interface BookshelfGridProps {
   initialBooks: BookCardSummary[];
   initialQuota: QuotaStatus;
   ownerEmail: string;
+  mcpUrl?: string;
 }
 
 function chunkIntoShelves<T>(items: T[], size: number): T[][] {
@@ -35,6 +37,7 @@ export function BookshelfGrid({
   initialBooks,
   initialQuota,
   ownerEmail,
+  mcpUrl,
 }: BookshelfGridProps) {
   const { lang, t } = useUiLang();
   const [books, setBooks] = useState<BookCardSummary[]>(initialBooks);
@@ -309,7 +312,7 @@ export function BookshelfGrid({
                 <p className="mx-auto max-w-md text-sm leading-relaxed text-[var(--muted)]">
                   {t.emptyShelfDesc}
                 </p>
-                <div className="pt-2">
+                <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
                     onClick={() => setUploadOpen(true)}
@@ -318,6 +321,14 @@ export function BookshelfGrid({
                     <BookPlus className="h-4 w-4" />
                     <span>{t.uploadFirstBtn}</span>
                   </button>
+                  <a
+                    href="/api/skill/download"
+                    download="sar-oak-sin-skill.zip"
+                    className="inline-flex items-center gap-2 rounded-2xl border border-[var(--shelf-border)] bg-[var(--paper-bg)] px-4 py-3 text-sm font-semibold text-[var(--ink)] transition hover:bg-[var(--paper-muted)]"
+                  >
+                    <Download className="h-4 w-4 text-[var(--accent)]" />
+                    <span>{t.downloadSkillZip}</span>
+                  </a>
                 </div>
               </>
             ) : null}
@@ -380,6 +391,7 @@ export function BookshelfGrid({
         onClose={() => setDrawerOpen(false)}
         quota={quota}
         ownerEmail={ownerEmail}
+        mcpUrl={mcpUrl}
         onPruned={refreshShelf}
       />
     </div>

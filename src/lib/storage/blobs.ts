@@ -196,6 +196,8 @@ export class S3BlobStore implements BlobStore {
       endpoint: cfg.s3EndpointUrl,
       region: cfg.s3Region,
       forcePathStyle: true,
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
       credentials: {
         accessKeyId: cfg.s3AccessKeyId,
         secretAccessKey: cfg.s3SecretAccessKey,

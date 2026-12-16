@@ -109,6 +109,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const neonAuthBaseUrl = stripTrailingSlash(env.NEON_AUTH_BASE_URL?.trim() || "");
   const neonAuthCookieSecret =
     env.NEON_AUTH_COOKIE_SECRET?.trim() ||
+    env.SESSION_SECRET?.trim() ||
     (devAuthBypass ? "dev-only-local-cookie-secret-minimum-32-chars" : "");
 
   const extraOrigins = parseCsvList(env.MCP_ALLOWED_ORIGINS);
@@ -120,6 +121,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     neonAuthCookieSecret ||
     env.SESSION_SECRET?.trim() ||
     "dev-only-local-upload-signing-secret-32chars";
+
+  const derivedOpsCheckUrl =
+    env.NEON_BRANCH_ID?.trim() && env.NEON_FUNCTION_HOST_SUFFIX?.trim()
+      ? `https://${env.NEON_BRANCH_ID.trim()}-opscheck${env.NEON_FUNCTION_HOST_SUFFIX.trim()}/`
+      : "";
 
   return {
     appName: "Sar Oak Sin",
@@ -139,11 +145,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     s3AccessKeyId: env.AWS_ACCESS_KEY_ID?.trim() || "",
     s3SecretAccessKey: env.AWS_SECRET_ACCESS_KEY?.trim() || "",
     s3Region: env.AWS_REGION?.trim() || "auto",
-    uploadsBucket: env.S3_UPLOADS_BUCKET?.trim() || "uploads",
-    mediaBucket: env.S3_MEDIA_BUCKET?.trim() || "media",
+    uploadsBucket: env.S3_UPLOADS_BUCKET?.trim() || env.UPLOADS_BUCKET?.trim() || "uploads",
+    mediaBucket: env.S3_MEDIA_BUCKET?.trim() || env.MEDIA_BUCKET?.trim() || "media",
     localBlobDir: env.LOCAL_BLOB_DIR?.trim() || "./var/blobs",
     localUploadSecret,
-    opsCheckUrl: env.OPS_CHECK_URL?.trim() || "",
+    opsCheckUrl: env.OPS_CHECK_URL?.trim() || derivedOpsCheckUrl,
     opsCheckToken: env.OPS_CHECK_TOKEN?.trim() || "",
   };
 }

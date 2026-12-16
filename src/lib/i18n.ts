@@ -81,6 +81,12 @@ export const UI_STRINGS = {
     uploadingLabel: "တင်နေပါသည်...",
     processingLabel: "စာအုပ်အခန်းများ ခွဲခြမ်းစိတ်ဖြာနေပါသည်...",
     chooseFileBtn: "EPUB သို့မဟုတ် PDF ဖိုင်ရွေးမယ်",
+    geminiSetupTitle: "Gemini Web ချိတ်ဆက်ရန် (Skill & MCP)",
+    geminiSetupDesc:
+      "Gemini မှာ စာအုပ်ဘာသာပြန်သုံးဖို့ Skill ဖိုင် (.zip) ဒေါင်းပြီး MCP URL ကို Custom Connector မှာ ထည့်ပါ။",
+    downloadSkillZip: "Gemini Skill (.zip) ဒေါင်းမယ်",
+    copyMcpUrl: "MCP URL ကူးမယ်",
+    copiedMcpUrl: "URL ကူးပြီးပါပြီ ✓",
   },
   en: {
     brand: "Sar Oak Sin",
@@ -151,6 +157,12 @@ export const UI_STRINGS = {
     uploadingLabel: "Uploading...",
     processingLabel: "Inspecting chapters and cover...",
     chooseFileBtn: "Choose EPUB or PDF File",
+    geminiSetupTitle: "Connect Gemini Web (Skill & MCP)",
+    geminiSetupDesc:
+      "Download the Skill ZIP for Gemini instructions and paste the MCP URL into your Custom Connector.",
+    downloadSkillZip: "Download Skill (.zip)",
+    copyMcpUrl: "Copy MCP URL",
+    copiedMcpUrl: "URL Copied ✓",
   },
 } as const;
 

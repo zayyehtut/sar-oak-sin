@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Download,
   FileMinus,
   Layers,
   Plus,
@@ -351,6 +352,16 @@ export function BookDetailClient({
                     className="justify-center sm:justify-start"
                   />
                 ) : null}
+
+                <a
+                  href="/api/skill/download"
+                  download="sar-oak-sin-skill.zip"
+                  title={t.downloadSkillZip}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--shelf-border)] bg-[var(--paper-muted)]/60 px-3 py-2.5 text-xs font-medium text-[var(--muted)] transition hover:bg-[var(--paper-muted)] hover:text-[var(--ink)]"
+                >
+                  <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>Skill (.zip)</span>
+                </a>
               </div>
             </div>
           </div>

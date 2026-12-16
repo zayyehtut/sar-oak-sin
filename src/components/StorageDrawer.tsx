@@ -4,7 +4,10 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
+  Check,
+  Copy,
   Database,
+  Download,
   HardDrive,
   Languages,
   LogOut,
@@ -25,7 +28,25 @@ export interface StorageDrawerProps {
   onClose: () => void;
   quota: QuotaStatus;
   ownerEmail: string;
+  mcpUrl?: string;
   onPruned: () => void;
+}
+
+function fallbackCopyMcpUrl(text: string): boolean {
+  try {
+    const el = document.createElement("textarea");
+    el.value = text;
+    el.setAttribute("readonly", "");
+    el.style.position = "fixed";
+    el.style.opacity = "0";
+    document.body.appendChild(el);
+    el.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(el);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 export function StorageDrawer({
@@ -33,6 +54,7 @@ export function StorageDrawer({
   onClose,
   quota,
   ownerEmail,
+  mcpUrl,
   onPruned,
 }: StorageDrawerProps) {
   const router = useRouter();
@@ -41,8 +63,30 @@ export function StorageDrawer({
   const [pruning, setPruning] = useState(false);
   const [pruneMsg, setPruneMsg] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
 
   if (!open) return null;
+
+  const resolvedMcpUrl = mcpUrl?.trim() || "https://sar-oak-sin.vercel.app/mcp";
+
+  async function handleCopyMcpUrl() {
+    let ok = false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(resolvedMcpUrl);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      ok = fallbackCopyMcpUrl(resolvedMcpUrl);
+    }
+    if (ok) {
+      setCopiedUrl(true);
+      window.setTimeout(() => setCopiedUrl(false), 2400);
+    }
+  }
 
   function applyTheme(next: ThemeOption) {
     setThemePref(next);
@@ -200,6 +244,50 @@ export function StorageDrawer({
                 <span>Night</span>
               </button>
             </div>
+          </div>
+
+          {/* Gemini Web Skill ZIP & MCP Connector Setup */}
+          <div className="space-y-3 rounded-2xl border border-[var(--shelf-border)] bg-[var(--accent-soft)]/35 p-4">
+            <div>
+              <h3 className="text-xs font-bold text-[var(--accent-strong)]">
+                {t.geminiSetupTitle}
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
+                {t.geminiSetupDesc}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 rounded-xl border border-[var(--shelf-border)] bg-[var(--card-bg)] px-3 py-2">
+              <code className="min-w-0 flex-1 truncate text-[11px] font-medium text-[var(--ink)]">
+                {resolvedMcpUrl}
+              </code>
+              <button
+                type="button"
+                onClick={handleCopyMcpUrl}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--paper-muted)] px-2 py-1 text-[11px] font-semibold text-[var(--ink)] hover:bg-[var(--shelf-border)] transition"
+              >
+                {copiedUrl ? (
+                  <>
+                    <Check className="h-3 w-3 text-emerald-600" />
+                    <span>{t.copiedMcpUrl}</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>{t.copyMcpUrl}</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <a
+              href="/api/skill/download"
+              download="sar-oak-sin-skill.zip"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-3.5 py-2.5 text-xs font-semibold text-[var(--accent-contrast)] shadow-xs transition hover:bg-[var(--accent-strong)]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{t.downloadSkillZip}</span>
+            </a>
           </div>
 
           {/* Quota Breakdown */}

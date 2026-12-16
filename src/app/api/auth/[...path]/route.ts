@@ -8,7 +8,11 @@ type RouteContext = {
   params: Promise<{ path: string[] }>;
 };
 
-export async function GET(request: Request, context: RouteContext) {
+async function forwardAuth(
+  method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH",
+  request: Request,
+  context: RouteContext
+) {
   const cfg = getConfig();
   if (cfg.devAuthBypass) {
     return NextResponse.json(
@@ -17,17 +21,25 @@ export async function GET(request: Request, context: RouteContext) {
     );
   }
   const handler = getNeonAuth().handler();
-  return handler.GET(request, context);
+  return handler[method](request, context);
+}
+
+export async function GET(request: Request, context: RouteContext) {
+  return forwardAuth("GET", request, context);
 }
 
 export async function POST(request: Request, context: RouteContext) {
-  const cfg = getConfig();
-  if (cfg.devAuthBypass) {
-    return NextResponse.json(
-      { ok: true, devAuthBypass: true, email: cfg.devOwnerEmail },
-      { status: 200 }
-    );
-  }
-  const handler = getNeonAuth().handler();
-  return handler.POST(request, context);
+  return forwardAuth("POST", request, context);
+}
+
+export async function PUT(request: Request, context: RouteContext) {
+  return forwardAuth("PUT", request, context);
+}
+
+export async function DELETE(request: Request, context: RouteContext) {
+  return forwardAuth("DELETE", request, context);
+}
+
+export async function PATCH(request: Request, context: RouteContext) {
+  return forwardAuth("PATCH", request, context);
 }
