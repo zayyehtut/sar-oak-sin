@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { CoverPalette } from "@/db/schema";
+import type { CoverPalette } from "@/lib/types";
 
 const ALLOWED_PALETTES = new Set<string>([
   "jade",

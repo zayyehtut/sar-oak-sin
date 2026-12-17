@@ -22,20 +22,20 @@ import {
 import { BookCover } from "@/components/BookCover";
 import { GeminiPromptAction } from "@/components/GeminiPromptAction";
 import { ReaderNoteCard } from "@/components/ReaderNoteCard";
-import type { ChapterSummary } from "@/db/repository";
-import type {
-  GlossaryTermKind,
-  GlossaryTermRow,
-  ReaderNoteRow,
-} from "@/db/schema";
 import { useUiLang } from "@/lib/i18n";
-import type { BookCardSummary } from "@/lib/services/books";
+import type {
+  BookCardSummary,
+  ChapterSummary,
+  GlossaryTermItem,
+  GlossaryTermKind,
+  ReaderNoteItem,
+} from "@/lib/types";
 
 export interface BookDetailClientProps {
   initialBook: BookCardSummary;
   initialChapters: ChapterSummary[];
-  initialGlossary: GlossaryTermRow[];
-  initialReaderNotes: ReaderNoteRow[];
+  initialGlossary: GlossaryTermItem[];
+  initialReaderNotes: ReaderNoteItem[];
   connectorName: string;
 }
 
@@ -47,7 +47,7 @@ type GlossaryViewItem = {
   firstChapter: number | null;
 };
 
-function mapGlossaryRows(rows: GlossaryTermRow[]): GlossaryViewItem[] {
+function mapGlossaryRows(rows: GlossaryTermItem[]): GlossaryViewItem[] {
   return rows.map((g) => ({
     en: g.enTerm,
     my: g.myTerm,
@@ -72,12 +72,12 @@ export function BookDetailClient({
     value: BookCardSummary;
   } | null>(null);
   const [glossaryOverride, setGlossaryOverride] = useState<{
-    base: GlossaryTermRow[];
+    base: GlossaryTermItem[];
     value: GlossaryViewItem[];
   } | null>(null);
   const [notesOverride, setNotesOverride] = useState<{
-    base: ReaderNoteRow[];
-    value: ReaderNoteRow[];
+    base: ReaderNoteItem[];
+    value: ReaderNoteItem[];
   } | null>(null);
 
   const book =
@@ -294,7 +294,7 @@ export function BookDetailClient({
     }
   }
 
-  async function handleToggleNoteStatus(note: ReaderNoteRow) {
+  async function handleToggleNoteStatus(note: ReaderNoteItem) {
     const nextStatus = note.status === "open" ? "applied" : "open";
     setNoteBusyId(note.id);
     try {
@@ -303,7 +303,7 @@ export function BookDetailClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: nextStatus }),
       });
-      const data = (await res.json()) as { note?: ReaderNoteRow };
+      const data = (await res.json()) as { note?: ReaderNoteItem };
       if (res.ok && data.note) {
         setNotesOverride({
           base: initialReaderNotes,

@@ -34,8 +34,7 @@ import {
   type LightboxState,
 } from "@/components/reader/ReaderLightbox";
 import { ReaderSheet } from "@/components/reader/ReaderSheet";
-import type { ChapterSummary } from "@/db/repository";
-import type { GlossaryTermRow } from "@/db/schema";
+import type { ChapterSummary, GlossaryTermItem } from "@/lib/types";
 import { useUiLang } from "@/lib/i18n";
 import {
   hydrateOfflineImages,
@@ -114,7 +113,7 @@ export interface ReaderClientProps {
     lastReadScrollPct: number;
   };
   chapters: ChapterSummary[];
-  glossary: GlossaryTermRow[];
+  glossary: GlossaryTermItem[];
   initialNotes: ReaderNoteClientItem[];
   bookOpenNotesCount: number;
   initialHtmlMy: string | null;

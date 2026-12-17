@@ -13,27 +13,14 @@ module.exports = {
       },
     },
     {
-      name: "no-components-runtime-db-or-server",
-      comment: "UI components must not runtime-import src/db/, src/mcp/, or server-only modules.",
+      name: "no-components-import-db-or-server",
+      comment: "UI components must never import (runtime or type-only) from src/db/, src/mcp/, or server-only modules; use src/lib/types.ts for shared DTOs.",
       severity: "error",
       from: {
         path: "^src/components/",
       },
       to: {
         path: "^(src/db/|src/mcp/|src/lib/api/|src/lib/auth/(server|access|mcp-verifier)\\.ts$|src/lib/services/|src/lib/storage/|src/lib/skill/|src/lib/epub/|src/lib/pdf/|src/lib/markdown\\.ts$|src/lib/config\\.ts$)",
-        dependencyTypesNot: ["type-only"],
-      },
-    },
-    {
-      name: "no-components-type-import-db-or-server",
-      comment: "Flag type-only imports from UI components into db/services/storage until shared DTO types are extracted.",
-      severity: "warn",
-      from: {
-        path: "^src/components/",
-      },
-      to: {
-        path: "^(src/db/|src/lib/services/|src/lib/storage/)",
-        dependencyTypes: ["type-only"],
       },
     },
     {

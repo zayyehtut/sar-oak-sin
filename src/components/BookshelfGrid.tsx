@@ -7,8 +7,7 @@ import { BookCover } from "@/components/BookCover";
 import { StorageDrawer } from "@/components/StorageDrawer";
 import { UploadBookModal } from "@/components/UploadBookModal";
 import { useUiLang } from "@/lib/i18n";
-import type { BookCardSummary } from "@/lib/services/books";
-import type { QuotaStatus } from "@/lib/storage/quota";
+import type { BookCardSummary, QuotaStatus } from "@/lib/types";
 
 export interface BookshelfGridProps {
   initialBooks: BookCardSummary[];

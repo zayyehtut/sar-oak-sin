@@ -10,16 +10,17 @@ import {
   uniqueIndex,
   varchar,
 } from "drizzle-orm/pg-core";
-
-export type BookFormat = "epub" | "pdf";
-export type BookRegister = "modern" | "literary";
-export type BookStatus = "inbox" | "reading" | "archived";
-export type ChapterStatus = "unread" | "in_progress" | "ready" | "read" | "skipped";
-export type ChunkStatus = "pending" | "needs_polish" | "verified";
-export type CoverPalette = "jade" | "lacquer" | "indigo" | "ochre" | "plum" | "teak";
-export type GlossaryTermKind = "concept" | "person" | "place" | "other";
-export type ReaderNoteType = "glossary" | "style" | "fix";
-export type ReaderNoteStatus = "open" | "applied";
+import type {
+  BookFormat,
+  BookRegister,
+  BookStatus,
+  ChapterStatus,
+  ChunkStatus,
+  CoverPalette,
+  GlossaryTermKind,
+  ReaderNoteStatus,
+  ReaderNoteType,
+} from "@/lib/types";
 
 export const books = pgTable(
   "books",

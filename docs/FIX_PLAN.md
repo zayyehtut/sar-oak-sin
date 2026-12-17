@@ -11,7 +11,7 @@ Track upcoming application fixes and baseline harness cleanups here.
 
 ## P1 — High (Reliability, Boundaries, User-Facing Bugs)
 
-- [ ] **Boundary Cleanup (`depcruise` warnings):** Extract shared client-safe DTO types so the 6 UI components (`BookCover`, `UploadBookModal`, `BookDetailClient`, `ReaderClient`, `BookshelfGrid`, `StorageDrawer`) stop using `import type` from `src/db/*`, `src/lib/services/*`, and `src/lib/storage/*` (currently 10 `no-components-type-import-db-or-server` warnings), then promote the rule from `warn` to `error`.
+- [x] **Boundary Cleanup (`depcruise` warnings):** Extracted shared client-safe DTO and enum types into `src/lib/types.ts` across all 6 UI components and promoted `no-components-import-db-or-server` to `error` (`depcruise`: 0 errors, 0 warnings).
 
 ## P2 — Medium / Cleanup (Dead Exports, Ergonomics, Polish)
 

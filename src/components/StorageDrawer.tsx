@@ -22,7 +22,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { useUiLang } from "@/lib/i18n";
 import { clearAllOfflineData } from "@/lib/offline-idb";
 import { setThemePref, useReaderPrefs } from "@/lib/reader-prefs";
-import type { QuotaStatus } from "@/lib/storage/quota";
+import type { QuotaStatus } from "@/lib/types";
 
 interface InvitedMemberView {
   id: string;

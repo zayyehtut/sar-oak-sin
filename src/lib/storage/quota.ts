@@ -2,25 +2,7 @@ import type { AppDb } from "@/db";
 import { getStorageTotals } from "@/db/repository";
 import { FREE_TIER_LIMITS, type FreeTierLimits } from "@/lib/config";
 import { QuotaExceededError } from "@/lib/errors";
-
-export interface QuotaStatus {
-  dbBytes: number;
-  dbMb: number;
-  appDbMb: number;
-  maxDbMb: number;
-  dbPercent: number;
-  objectBytes: number;
-  objectMb: number;
-  maxObjectMb: number;
-  objectPercent: number;
-  activeRawBooks: number;
-  maxActiveRawBooks: number;
-  completedWithSources: number;
-  percentUsed: number;
-  warnThreshold: boolean;
-  blockUpload: boolean;
-  nudgeMessage: string | null;
-}
+import type { QuotaStatus } from "@/lib/types";
 
 export async function computeQuotaStatus(
   db: AppDb,

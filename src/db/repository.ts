@@ -7,6 +7,17 @@ import {
   SarOakError,
   ValidationError,
 } from "@/lib/errors";
+import type {
+  BookFormat,
+  BookRegister,
+  BookStatus,
+  ChapterSummary,
+  ChunkStatus,
+  CoverPalette,
+  GlossaryTermKind,
+  ReaderNoteStatus,
+  ReaderNoteType,
+} from "@/lib/types";
 import type { AppDb } from "./index";
 import {
   assets,
@@ -18,42 +29,14 @@ import {
   pendingUploads,
   readerNotes,
   type AssetRow,
-  type BookFormat,
-  type BookRegister,
   type BookRow,
-  type BookStatus,
   type ChapterRow,
-  type ChapterStatus,
   type ChunkRow,
-  type ChunkStatus,
-  type CoverPalette,
-  type GlossaryTermKind,
   type GlossaryTermRow,
   type InvitedMemberRow,
   type PendingUploadRow,
   type ReaderNoteRow,
-  type ReaderNoteStatus,
-  type ReaderNoteType,
 } from "./schema";
-
-export interface ChapterSummary {
-  id: string;
-  bookId: string;
-  chapterIndex: number;
-  titleEn: string;
-  titleMy: string | null;
-  locator: string | null;
-  startPage: number | null;
-  endPage: number | null;
-  wordCountEn: number;
-  wordCountMy: number;
-  readingMinutes: number;
-  status: ChapterStatus;
-  totalChunks: number;
-  recapMy: string | null;
-  lastReadScrollPct: number;
-  updatedAt: Date;
-}
 
 const chapterSummaryColumns = {
   id: chapters.id,

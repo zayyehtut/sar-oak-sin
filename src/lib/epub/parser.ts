@@ -4,7 +4,7 @@ import * as cheerio from "cheerio";
 import { XMLParser } from "fast-xml-parser";
 import JSZip from "jszip";
 import sharp from "sharp";
-import type { CoverPalette } from "@/db/schema";
+import type { CoverPalette } from "@/lib/types";
 import { extractCandidateTerms } from "@/lib/burmese/cleaner";
 import { UploadError } from "@/lib/errors";
 

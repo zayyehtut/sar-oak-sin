@@ -30,22 +30,16 @@ import {
   upsertAssetIdempotent,
   upsertGlossaryTerm,
   updateReaderNote,
-  type ChapterSummary,
 } from "@/db/repository";
 import {
   books,
   chapters,
   chunks,
-  type BookFormat,
-  type BookRegister,
   type BookRow,
   type ChapterRow,
   type ChunkRow,
-  type GlossaryTermKind,
   type GlossaryTermRow,
   type ReaderNoteRow,
-  type ReaderNoteStatus,
-  type ReaderNoteType,
 } from "@/db/schema";
 import {
   cleanBurmeseMarkdown,
@@ -81,48 +75,17 @@ import {
 } from "@/lib/errors";
 import { extractPdfChapter, extractPdfDigest, inspectPdf } from "@/lib/pdf/parser";
 import { getBlobStore, type BlobStore, type PresignedUpload } from "@/lib/storage/blobs";
-import {
-  assertUploadAllowed,
-  computeQuotaStatus,
-  type QuotaStatus,
-} from "@/lib/storage/quota";
-
-export interface BookCardSummary {
-  bookId: string;
-  title: string;
-  titleMy: string | null;
-  displayTitle: string;
-  author: string;
-  description: string;
-  bookSummaryMy: string | null;
-  styleGuideMy: string | null;
-  setupCompleted: boolean;
-  openNotesCount: number;
-  format: BookFormat;
-  coverUrl: string | null;
-  coverLetter: string;
-  coverPalette: string;
-  register: BookRegister;
-  status: string;
-  hasRawSource: boolean;
-  sourceSizeBytes: number;
-  totalChapters: number;
-  totalWords: number;
-  readyChapters: number;
-  readChapters: number;
-  inProgressChapters: number;
-  skippedChapters: number;
-  readyPercent: number;
-  currentChapter: number;
-  lastReadChapter: number;
-  continueChapter: number | null;
-  nextUntranslatedChapter: number | null;
-  continueUrl: string | null;
-  bookUrl: string;
-  canArchive: boolean;
-  copyPrompt: string | null;
-  updatedAt: string;
-}
+import { assertUploadAllowed, computeQuotaStatus } from "@/lib/storage/quota";
+import type {
+  BookCardSummary,
+  BookFormat,
+  BookRegister,
+  ChapterSummary,
+  GlossaryTermKind,
+  QuotaStatus,
+  ReaderNoteStatus,
+  ReaderNoteType,
+} from "@/lib/types";
 
 function makeShortId(): string {
   return randomUUID().replace(/-/g, "").slice(0, 16);

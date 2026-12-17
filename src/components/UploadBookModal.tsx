@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, FileText, Loader2, UploadCloud, X } from "lucide-react";
-import type { BookRegister } from "@/db/schema";
+import type { BookRegister } from "@/lib/types";
 import { useUiLang } from "@/lib/i18n";
 
 const MAX_UPLOAD_BYTES = 40 * 1024 * 1024;
