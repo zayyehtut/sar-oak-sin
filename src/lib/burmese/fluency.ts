@@ -17,7 +17,7 @@ export interface FluencyGateEvaluation {
   report: BurmeseCleanResult;
 }
 
-export function extractProseOnlyText(markdown: string): string {
+function extractProseOnlyText(markdown: string): string {
   const lines = markdown.split(/\r?\n/);
   const kept: string[] = [];
   let inFence = false;
@@ -48,7 +48,7 @@ export function extractProseOnlyText(markdown: string): string {
   return kept.join(" ");
 }
 
-export function extractRequiredImageFilenames(markdown: string): string[] {
+function extractRequiredImageFilenames(markdown: string): string[] {
   const found = new Set<string>();
   const linkRe = /!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
   for (const m of markdown.matchAll(linkRe)) {

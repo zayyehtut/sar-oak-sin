@@ -1,0 +1,15 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/app/.well-known/**/route.ts",
+    "neon.ts",
+    "infra/functions/**/*.ts",
+    "scripts/**/*.mjs"
+  ],
+  "project": [
+    "src/**/*.{ts,tsx,css}",
+    "tests/**/*.{ts,mjs}",
+    "infra/**/*.ts",
+    "scripts/**/*.mjs"
+  ]
+}

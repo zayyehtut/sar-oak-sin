@@ -86,7 +86,7 @@ const globalForDb = globalThis as unknown as {
   __sarOakDbUrl?: string;
 };
 
-export async function getDbHandle(): Promise<DatabaseHandle> {
+async function getDbHandle(): Promise<DatabaseHandle> {
   const cfg = getConfig();
   if (
     globalForDb.__sarOakDbPromise &&
@@ -103,17 +103,4 @@ export async function getDbHandle(): Promise<DatabaseHandle> {
 export async function getDb(): Promise<AppDb> {
   const handle = await getDbHandle();
   return handle.db;
-}
-
-export async function resetDbCache(): Promise<void> {
-  if (globalForDb.__sarOakDbPromise) {
-    try {
-      const handle = await globalForDb.__sarOakDbPromise;
-      await handle.close();
-    } catch {
-      // ignore close errors during reset
-    }
-  }
-  globalForDb.__sarOakDbPromise = undefined;
-  globalForDb.__sarOakDbUrl = undefined;
 }

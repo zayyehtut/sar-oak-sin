@@ -68,10 +68,6 @@ function parseCsvList(raw: string | undefined): string[] {
 
 let cachedConfig: AppConfig | null = null;
 
-export function resetConfigCache(): void {
-  cachedConfig = null;
-}
-
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const devAuthBypass = booleanEnvSchema.parse(env.DEV_AUTH_BYPASS);
 

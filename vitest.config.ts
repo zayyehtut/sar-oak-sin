@@ -4,7 +4,8 @@ import path from "node:path";
 export default defineConfig({
   test: {
     environment: "node",
-    include: ["tests/**/*.test.ts"],
+    include: ["tests/**/*.test.{ts,mjs}"],
+    exclude: ["node_modules/**", ".next/**", "legacy/**", ".scratch/**"],
     testTimeout: 30000,
     hookTimeout: 30000,
   },

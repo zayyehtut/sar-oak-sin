@@ -13,6 +13,7 @@ const eslintConfig = [
       "drizzle/**",
       "legacy/**",
       "public/sw.js",
+      ".scratch/**",
     ],
   },
 ];

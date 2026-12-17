@@ -1,8 +1,6 @@
 export const DEFAULT_CHUNK_WORD_TARGET = 1500;
-export const MIN_CHUNK_WORD_TARGET = 400;
-export const MAX_CHUNK_WORD_TARGET = 2200;
-
-export const ASSET_FILENAME_RE = /^(ch_\d+_img_\d+\.(?:webp|png|jpe?g|gif))$/i;
+const MIN_CHUNK_WORD_TARGET = 400;
+const MAX_CHUNK_WORD_TARGET = 2200;
 
 const RELATIVE_ASSET_PATH_RE =
   /^(?:\.\.?\/)*(?:assets\/)?(ch_\d+_img_\d+\.(?:webp|png|jpe?g|gif))$/i;

@@ -187,7 +187,7 @@ export class LocalBlobStore implements BlobStore {
   }
 }
 
-export class S3BlobStore implements BlobStore {
+class S3BlobStore implements BlobStore {
   readonly isLocal = false;
   private readonly client: S3Client;
 
@@ -318,9 +318,4 @@ export function getBlobStore(cfg: AppConfig = getConfig()): BlobStore {
     : new LocalBlobStore(cfg.localBlobDir, cfg.localUploadSecret);
   cachedBlobMode = modeKey;
   return cachedBlobStore;
-}
-
-export function resetBlobStoreCache(): void {
-  cachedBlobStore = null;
-  cachedBlobMode = null;
 }

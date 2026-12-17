@@ -55,12 +55,6 @@ export interface ChapterSummary {
   updatedAt: Date;
 }
 
-export interface BookCompletedStats {
-  bookId: string;
-  totalChapters: number;
-  readyCount: number;
-}
-
 const chapterSummaryColumns = {
   id: chapters.id,
   bookId: chapters.bookId,
@@ -98,7 +92,7 @@ export async function listBooksForOwner(
     .orderBy(desc(books.updatedAt), desc(books.createdAt));
 }
 
-export async function getBookForOwner(
+async function getBookForOwner(
   db: AppDb,
   ownerEmail: string,
   bookId: string

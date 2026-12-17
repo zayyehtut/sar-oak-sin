@@ -11,7 +11,7 @@ export interface TapRange {
   endIdx: number;
 }
 
-export interface BlockTextNodeEntry {
+interface BlockTextNodeEntry {
   node: Text;
   start: number;
   end: number;
@@ -29,7 +29,7 @@ export interface HighlightOverlayRect {
   height: number;
 }
 
-export const HIGHLIGHT_REGISTRY_KEY = "sar-oak-highlight";
+const HIGHLIGHT_REGISTRY_KEY = "sar-oak-highlight";
 
 const BLOCK_SELECTOR = "p, li, blockquote, h1, h2, h3, h4, td, th";
 

@@ -6,7 +6,7 @@ import type { UiLang } from "@/lib/i18n";
 export type ReaderNoteKind = "glossary" | "style" | "fix";
 export type ReaderNoteState = "open" | "applied";
 
-export interface ReaderNoteCardItem {
+interface ReaderNoteCardItem {
   id: string;
   chapterIndex: number;
   selectedText: string;

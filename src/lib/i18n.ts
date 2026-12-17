@@ -10,7 +10,7 @@ import React, {
 
 export type UiLang = "my" | "en";
 
-export const UI_STRINGS = {
+const UI_STRINGS = {
   my: {
     brand: "စာအုပ်စင်",
     brandSub: "Sar Oak Sin",

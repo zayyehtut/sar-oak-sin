@@ -167,7 +167,7 @@ export async function loadChapterOffline(
   }
 }
 
-export async function saveAssetOffline(
+async function saveAssetOffline(
   bookId: string,
   filename: string,
   blob: Blob
@@ -193,7 +193,7 @@ export async function saveAssetOffline(
   }
 }
 
-export async function loadAssetOffline(
+async function loadAssetOffline(
   bookId: string,
   filename: string
 ): Promise<Blob | null> {
@@ -219,7 +219,7 @@ export async function loadAssetOffline(
   }
 }
 
-export async function deleteAssetOffline(
+async function deleteAssetOffline(
   bookId: string,
   filename: string
 ): Promise<void> {

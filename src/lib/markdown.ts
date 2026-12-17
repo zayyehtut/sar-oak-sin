@@ -22,7 +22,7 @@ interface HastParent {
   children: Array<HastElement | { type: string }>;
 }
 
-export const SAFE_ASSET_URL_RE =
+const SAFE_ASSET_URL_RE =
   /^\/api\/assets\/[A-Za-z0-9_-]+\/ch_\d+_img_\d+\.(?:webp|png|jpe?g|gif)$/i;
 
 const SANITIZE_SCHEMA: SanitizeSchema = {

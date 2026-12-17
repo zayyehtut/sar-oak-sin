@@ -175,7 +175,7 @@ function buildGeminiCopyPrompt(
   return null;
 }
 
-export function toBookCardSummary(
+function toBookCardSummary(
   book: BookRow,
   summaries: ChapterSummary[],
   connectorName: string,

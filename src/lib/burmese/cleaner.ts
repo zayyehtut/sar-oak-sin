@@ -14,7 +14,7 @@ export interface QaIssue {
   detail: string;
 }
 
-export interface FluencyMetrics {
+interface FluencyMetrics {
   proseWords: number;
   thumaCount: number;
   thinCount: number;
@@ -125,7 +125,7 @@ export function filterGlossaryForText(
   return active;
 }
 
-export function repairSplitParticlesLine(line: string): {
+function repairSplitParticlesLine(line: string): {
   text: string;
   fixes: string[];
 } {

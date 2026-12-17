@@ -67,9 +67,6 @@ import {
   useReaderPrefs,
 } from "@/lib/reader-prefs";
 
-export type ReaderNoteType = ReaderNoteKind;
-export type ReaderNoteStatus = ReaderNoteState;
-
 interface ActiveTapHighlight {
   blockEl: HTMLElement;
   map: BlockTextMap;

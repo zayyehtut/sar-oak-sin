@@ -659,7 +659,7 @@ async function convertToSafeWebp(
   }
 }
 
-export async function extractXhtmlBlocks(input: {
+async function extractXhtmlBlocks(input: {
   xhtmlBytes: Buffer | string;
   docHref: string;
   zip?: JSZip | null;
