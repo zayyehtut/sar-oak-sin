@@ -6,14 +6,20 @@ import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDatabaseHandle } from "@/db";
 import { loadConfig } from "@/lib/config";
-import { ConflictError, QuotaExceededError, UploadError } from "@/lib/errors";
+import {
+  ConflictError,
+  InvalidStateError,
+  QuotaExceededError,
+  SarOakError,
+  UploadError,
+} from "@/lib/errors";
 import { BookService } from "@/lib/services/books";
 import { LocalBlobStore } from "@/lib/storage/blobs";
 import { assertUploadAllowed } from "@/lib/storage/quota";
 
 const OWNER = "reader@example.com";
 
-async function makeTempEnv() {
+async function makeTempEnv(opts?: { chapterLeaseTtlMs?: number }) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "saroak-test-"));
   const handle = await createDatabaseHandle("memory://");
   const cfg = loadConfig({
@@ -25,7 +31,12 @@ async function makeTempEnv() {
     LOCAL_UPLOAD_SECRET: "test-local-upload-secret-value-123456",
   });
   const blobs = new LocalBlobStore(dir, cfg.localUploadSecret);
-  const service = new BookService({ db: handle.db, blobs, cfg });
+  const service = new BookService({
+    db: handle.db,
+    blobs,
+    cfg,
+    chapterLeaseTtlMs: opts?.chapterLeaseTtlMs,
+  });
   return { dir, handle, cfg, blobs, service };
 }
 
@@ -505,5 +516,350 @@ describe("BookService full lifecycle against PGlite + LocalBlobStore", () => {
         blockRatio: 0.95,
       })
     ).rejects.toThrow(QuotaExceededError);
+  });
+
+  it("prevents concurrent shadow runs from mixing chunks, polluting glossary terms, or racing chapter finish", async () => {
+    async function createMultiChunkEpub(): Promise<Buffer> {
+      const p1 = Array.from(
+        { length: 22 },
+        () =>
+          "Distributed message queues stabilize bursty traffic across backend microservices so readers receive reliable updates without latency spikes."
+      ).join(" ");
+      const p2 = Array.from(
+        { length: 22 },
+        () =>
+          "Structured observability metrics track request latency across every storage node while automated health probes isolate degraded shards early."
+      ).join(" ");
+
+      const zip = new JSZip();
+      zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
+      zip.file(
+        "META-INF/container.xml",
+        `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>`
+      );
+      zip.file(
+        "OEBPS/content.opf",
+        `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="id" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="id">urn:uuid:test-book-concurrent</dc:identifier>
+    <dc:title>Concurrency Hardening</dc:title>
+    <dc:creator>Leslie Lamport</dc:creator>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="ch1"/>
+    <itemref idref="ch2"/>
+  </spine>
+</package>`
+      );
+      zip.file(
+        "OEBPS/ch1.xhtml",
+        `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <head><title>Chapter 1: Distributed Leases</title></head>
+  <body>
+    <h1>Chapter 1: Distributed Leases</h1>
+    <p>${p1}</p>
+    <p>${p2}</p>
+  </body>
+</html>`
+      );
+      zip.file(
+        "OEBPS/ch2.xhtml",
+        `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <head><title>Chapter 2: Consensus Logs</title></head>
+  <body>
+    <h1>Chapter 2: Consensus Logs</h1>
+    <p>${p1}</p>
+    <p>${p2}</p>
+  </body>
+</html>`
+      );
+      return zip.generateAsync({ type: "nodebuffer" });
+    }
+
+    function makeBurmeseChunk(markerSentence: string): string {
+      const body = Array.from(
+        { length: 42 },
+        () =>
+          "တန်းစီစနစ်တွေက ဝန်အားမြင့်တက်ချိန်မှာ ဖြတ်သန်းနှုန်းကို တည်ငြိမ်စေပါတယ်။"
+      ).join(" ");
+      return `${markerSentence}\n\n${body}`;
+    }
+
+    const env = await makeTempEnv();
+    cleanups.push(async () => {
+      await env.handle.close();
+      await fs.rm(env.dir, { recursive: true, force: true });
+    });
+
+    const epubBytes = await createMultiChunkEpub();
+    const pre = await env.service.presignUpload(OWNER, {
+      filename: "concurrent.epub",
+      sizeBytes: epubBytes.byteLength,
+    });
+    await env.blobs.putBytes(
+      env.cfg.uploadsBucket,
+      pre.blobKey,
+      epubBytes,
+      "application/epub+zip"
+    );
+    await env.service.completeUpload(OWNER, {
+      bookId: pre.bookId,
+      blobKey: pre.blobKey,
+      filename: "concurrent.epub",
+      register: "modern",
+    });
+
+    // 1. Simultaneous getChunkPacket on Chapter 1: exactly 1 acquires lease, 1 gets 409 chapter_locked
+    const settled = await Promise.allSettled([
+      env.service.getChunkPacket(OWNER, {
+        bookId: pre.bookId,
+        chapterIndex: 1,
+        chunkWordTarget: 400,
+      }),
+      env.service.getChunkPacket(OWNER, {
+        bookId: pre.bookId,
+        chapterIndex: 1,
+        chunkWordTarget: 400,
+      }),
+    ]);
+    const fulfilled = settled.filter((r) => r.status === "fulfilled");
+    const rejected = settled.filter((r) => r.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    const runAPacket1 = fulfilled[0]!.value;
+    expect(runAPacket1.totalChunks).toBe(2);
+    expect(runAPacket1.lockToken).toBeTruthy();
+    const lockErr = rejected[0]!.reason as SarOakError;
+    expect(lockErr).toBeInstanceOf(SarOakError);
+    expect(lockErr.status).toBe(409);
+    expect(lockErr.code).toBe("chapter_locked");
+
+    const runAToken = runAPacket1.lockToken!;
+    const runAChunk1Text = makeBurmeseChunk(
+      "ပထမအစီအစဉ် အပိုင်းတစ် ဘာသာပြန်စာသား ဖြစ်ပါတယ်။"
+    );
+    const runAChunk2Text = makeBurmeseChunk(
+      "ပထမအစီအစဉ် အပိုင်းနှစ် ဘာသာပြန်စာသား ဖြစ်ပါတယ်။"
+    );
+    const shadowChunk1Text = makeBurmeseChunk(
+      "နောက်ကွယ်အစီအစဉ် အပိုင်းတစ် ဝင်ရောက်စွက်ဖက်စာသား ဖြစ်ပါတယ်။"
+    );
+    const shadowChunk2Text = makeBurmeseChunk(
+      "နောက်ကွယ်အစီအစဉ် အပိုင်းနှစ် ဝင်ရောက်စွက်ဖက်စာသား ဖြစ်ပါတယ်။"
+    );
+
+    // 2. Run A saves Chunk 1 with lockToken & advances to Chunk 2
+    const save1 = await env.service.saveAndVerifyChunk(OWNER, {
+      bookId: pre.bookId,
+      chapterIndex: 1,
+      chunkIndex: 1,
+      burmeseMd: runAChunk1Text,
+      lockToken: runAToken,
+      includeNextPacket: true,
+    });
+    expect(save1.passedGate).toBe(true);
+    expect(save1.lockToken).toBe(runAToken);
+    expect(save1.nextChunkPacket?.chunkIndex).toBe(2);
+    expect(save1.nextChunkPacket?.lockToken).toBe(runAToken);
+
+    // 3. While Run A is paused before Chunk 2, Shadow Run B cannot write chunks, glossary terms, or finish
+    for (const badToken of [undefined, "wrong-shadow-token"]) {
+      await expect(
+        env.service.saveAndVerifyChunk(OWNER, {
+          bookId: pre.bookId,
+          chapterIndex: 1,
+          chunkIndex: 1,
+          burmeseMd: shadowChunk1Text,
+          lockToken: badToken,
+          newGlossaryTerms: [
+            { en: "ShadowTerm", my: "စမ်းသပ်စကားလုံး", kind: "concept" },
+          ],
+        })
+      ).rejects.toMatchObject({ status: 409, code: "chapter_locked" });
+
+      await expect(
+        env.service.saveAndVerifyChunk(OWNER, {
+          bookId: pre.bookId,
+          chapterIndex: 1,
+          chunkIndex: 2,
+          burmeseMd: shadowChunk2Text,
+          lockToken: badToken,
+          newGlossaryTerms: [
+            { en: "ShadowTerm", my: "စမ်းသပ်စကားလုံး", kind: "concept" },
+          ],
+          finish: {
+            titleMy: "နောက်ကွယ်ခေါင်းစဉ်",
+            recapMy: "နောက်ကွယ်အနှစ်ချုပ် ဖြစ်ပါတယ်။",
+            takeawaysMy: [
+              "အချက် ၁ ဖြစ်ပါတယ်။",
+              "အချက် ၂ ဖြစ်ပါတယ်။",
+              "အချက် ၃ ဖြစ်ပါတယ်။",
+            ],
+          },
+        })
+      ).rejects.toMatchObject({ status: 409, code: "chapter_locked" });
+
+      await expect(
+        env.service.finishChapter(OWNER, {
+          bookId: pre.bookId,
+          chapterIndex: 1,
+          titleMy: "နောက်ကွယ်ခေါင်းစဉ်",
+          recapMy: "နောက်ကွယ်အနှစ်ချုပ် ဖြစ်ပါတယ်။",
+          takeawaysMy: [
+            "အချက် ၁ ဖြစ်ပါတယ်။",
+            "အချက် ၂ ဖြစ်ပါတယ်။",
+            "အချက် ၃ ဖြစ်ပါတယ်။",
+          ],
+          lockToken: badToken,
+        })
+      ).rejects.toMatchObject({ status: 409, code: "chapter_locked" });
+    }
+
+    const detailDuringPause = await env.service.getBookDetail(OWNER, pre.bookId);
+    expect(detailDuringPause.glossary.map((g) => g.enTerm)).not.toContain(
+      "ShadowTerm"
+    );
+
+    // 4. Run A resumes and finishes Chunk 2 cleanly with exact prose & metadata
+    const save2 = await env.service.saveAndVerifyChunk(OWNER, {
+      bookId: pre.bookId,
+      chapterIndex: 1,
+      chunkIndex: 2,
+      burmeseMd: runAChunk2Text,
+      lockToken: runAToken,
+      finish: {
+        titleMy: "အခန်း ၁။ တစ်ပြိုင်နက် စမ်းသပ်ချက်",
+        recapMy: "တစ်ပြိုင်နက် လုပ်ဆောင်မှုကို စနစ်တကျ ထိန်းချုပ်ပုံ ဖြစ်ပါတယ်။",
+        takeawaysMy: [
+          "အစီအစဉ်တစ်ခုတည်းကပဲ အခန်းကို ပိုင်ဆိုင်ခွင့်ရပါတယ်။",
+          "နောက်ကွယ်က ဝင်ရောက်စွက်ဖက်မှုကို တားဆီးနိုင်ပါတယ်။",
+          "စကားလုံးအဘိဓာန် သန့်ရှင်းမှုကို ထိန်းသိမ်းနိုင်ပါတယ်။",
+        ],
+      },
+    });
+    expect(save2.passedGate).toBe(true);
+    expect(save2.finishedChapter?.status).toBe("ready");
+
+    const readerCh1 = await env.service.getReaderChapterData(OWNER, pre.bookId, 1);
+    expect(readerCh1.chapter.translatedMd).toContain("ပထမအစီအစဉ် အပိုင်းတစ်");
+    expect(readerCh1.chapter.translatedMd).toContain("ပထမအစီအစဉ် အပိုင်းနှစ်");
+    expect(readerCh1.chapter.translatedMd).not.toContain("နောက်ကွယ်အစီအစဉ်");
+
+    // Post-finish without reopen fails with InvalidStateError and writes zero glossary terms
+    await expect(
+      env.service.saveAndVerifyChunk(OWNER, {
+        bookId: pre.bookId,
+        chapterIndex: 1,
+        chunkIndex: 2,
+        burmeseMd: shadowChunk2Text,
+        newGlossaryTerms: [
+          { en: "PostFinishShadow", my: "နောက်ကျစကားလုံး", kind: "concept" },
+        ],
+      })
+    ).rejects.toThrow(InvalidStateError);
+
+    const detailAfterFinish = await env.service.getBookDetail(OWNER, pre.bookId);
+    expect(detailAfterFinish.glossary.map((g) => g.enTerm)).not.toContain(
+      "PostFinishShadow"
+    );
+
+    // 5 & 6. Stale lease expiry + legacy (no-token) anti-overwrite protection on short-TTL env
+    const ttlEnv = await makeTempEnv({ chapterLeaseTtlMs: 25 });
+    cleanups.push(async () => {
+      await ttlEnv.handle.close();
+      await fs.rm(ttlEnv.dir, { recursive: true, force: true });
+    });
+
+    const pre2 = await ttlEnv.service.presignUpload(OWNER, {
+      filename: "ttl-concurrent.epub",
+      sizeBytes: epubBytes.byteLength,
+    });
+    await ttlEnv.blobs.putBytes(
+      ttlEnv.cfg.uploadsBucket,
+      pre2.blobKey,
+      epubBytes,
+      "application/epub+zip"
+    );
+    await ttlEnv.service.completeUpload(OWNER, {
+      bookId: pre2.bookId,
+      blobKey: pre2.blobKey,
+      filename: "ttl-concurrent.epub",
+      register: "modern",
+    });
+
+    // Save Chapter 2 Chunk 1 without lockToken, let lease expire, then try overwriting Chunk 1
+    const ch2Pkt = await ttlEnv.service.getChunkPacket(OWNER, {
+      bookId: pre2.bookId,
+      chapterIndex: 2,
+      chunkWordTarget: 400,
+    });
+    expect(ch2Pkt.totalChunks).toBe(2);
+
+    const ch2Save1 = await ttlEnv.service.saveAndVerifyChunk(OWNER, {
+      bookId: pre2.bookId,
+      chapterIndex: 2,
+      chunkIndex: 1,
+      burmeseMd: runAChunk1Text,
+      includeNextPacket: false,
+    });
+    expect(ch2Save1.passedGate).toBe(true);
+
+    await new Promise((resolve) => setTimeout(resolve, 45));
+
+    await expect(
+      ttlEnv.service.saveAndVerifyChunk(OWNER, {
+        bookId: pre2.bookId,
+        chapterIndex: 2,
+        chunkIndex: 1,
+        burmeseMd: shadowChunk1Text,
+        newGlossaryTerms: [
+          { en: "OverwriteTerm", my: "အစားထိုးစကားလုံး", kind: "concept" },
+        ],
+      })
+    ).rejects.toMatchObject({ status: 409, code: "chunk_already_verified" });
+
+    const ttlDetail = await ttlEnv.service.getBookDetail(OWNER, pre2.bookId);
+    expect(ttlDetail.glossary.map((g) => g.enTerm)).not.toContain(
+      "OverwriteTerm"
+    );
+
+    // Fresh run recovers Chapter 2 after lease expiry and completes cleanly
+    const recoveredPkt = await ttlEnv.service.getChunkPacket(OWNER, {
+      bookId: pre2.bookId,
+      chapterIndex: 2,
+      chunkWordTarget: 400,
+    });
+    expect(recoveredPkt.chunkIndex).toBe(2);
+    expect(recoveredPkt.lockToken).toBeTruthy();
+
+    const recoveredFinish = await ttlEnv.service.saveAndVerifyChunk(OWNER, {
+      bookId: pre2.bookId,
+      chapterIndex: 2,
+      chunkIndex: 2,
+      burmeseMd: runAChunk2Text,
+      lockToken: recoveredPkt.lockToken,
+      finish: {
+        titleMy: "အခန်း ၂။ ပြန်လည်ဆက်လက်ခြင်း",
+        recapMy: "သက်တမ်းကုန်ပြီးနောက် အခန်းကို ဆက်လက်ပြီးစီးနိုင်ပုံ ဖြစ်ပါတယ်။",
+        takeawaysMy: [
+          "သက်တမ်းကုန်သွားရင် အသစ်ပြန်စနိုင်ပါတယ်။",
+          "အတည်ပြုပြီးသား အပိုင်းကို မဖျက်ဆီးပါဘူး။",
+          "စနစ်တကျ ပြီးမြောက်စေပါတယ်။",
+        ],
+      },
+    });
+    expect(recoveredFinish.finishedChapter?.status).toBe("ready");
   });
 });

@@ -70,6 +70,7 @@ import {
   ConflictError,
   InvalidStateError,
   NotFoundError,
+  SarOakError,
   UploadError,
   ValidationError,
 } from "@/lib/errors";
@@ -86,6 +87,111 @@ import type {
   ReaderNoteStatus,
   ReaderNoteType,
 } from "@/lib/types";
+
+const CHAPTER_LEASE_KEY = "_chapterLease";
+
+interface ChapterLease {
+  token: string;
+  chunkIndex: number;
+  strictToken: boolean;
+  acquiredAt: string;
+  expiresAt: string;
+}
+
+interface FinishChapterResult {
+  bookId: string;
+  chapterIndex: number;
+  titleMy: string;
+  status: string;
+  readingMinutes: number;
+  wordCountMy: number;
+  readerUrl: string;
+  nextUntranslatedChapter: number | null;
+  resolvedNotesCount?: number;
+}
+
+function readActiveLease(
+  chunk1: ChunkRow | undefined,
+  nowMs: number
+): ChapterLease | null {
+  const raw = chunk1?.qaReportJson?.[CHAPTER_LEASE_KEY];
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const candidate = raw as Partial<ChapterLease>;
+  if (
+    typeof candidate.token !== "string" ||
+    !candidate.token ||
+    typeof candidate.chunkIndex !== "number" ||
+    typeof candidate.strictToken !== "boolean" ||
+    typeof candidate.acquiredAt !== "string" ||
+    typeof candidate.expiresAt !== "string"
+  ) {
+    return null;
+  }
+  const expiresMs = Date.parse(candidate.expiresAt);
+  if (!Number.isFinite(expiresMs) || expiresMs <= nowMs) {
+    return null;
+  }
+  return candidate as ChapterLease;
+}
+
+function withLeaseInQaReport(
+  existingQa: Record<string, unknown> | null | undefined,
+  lease: ChapterLease | null
+): Record<string, unknown> | null {
+  const next: Record<string, unknown> =
+    existingQa && typeof existingQa === "object" ? { ...existingQa } : {};
+  if (lease) {
+    next[CHAPTER_LEASE_KEY] = lease;
+    return next;
+  }
+  delete next[CHAPTER_LEASE_KEY];
+  return Object.keys(next).length > 0 ? next : null;
+}
+
+function leaseRemainingSec(lease: ChapterLease, nowMs: number): number {
+  return Math.max(1, Math.ceil((Date.parse(lease.expiresAt) - nowMs) / 1000));
+}
+
+function mergeGlossaryEntriesForEval(
+  existing: GlossaryTermRow[],
+  incoming?: Array<{
+    en: string;
+    my: string;
+    kind?: GlossaryTermKind;
+    notes?: string;
+  }>
+): Array<{ en: string; my: string; kind: GlossaryKind; notes: string }> {
+  const map = new Map<
+    string,
+    { en: string; my: string; kind: GlossaryKind; notes: string }
+  >();
+  for (const g of existing) {
+    map.set(g.enTerm.trim().toLowerCase(), {
+      en: g.enTerm,
+      my: g.myTerm,
+      kind: g.kind as GlossaryKind,
+      notes: g.notes,
+    });
+  }
+  if (incoming?.length) {
+    for (const term of incoming) {
+      const en = term.en.trim();
+      const my = term.my.trim();
+      if (!en || !my) continue;
+      const key = en.toLowerCase();
+      const prev = map.get(key);
+      map.set(key, {
+        en,
+        my,
+        kind: (term.kind ?? prev?.kind ?? "concept") as GlossaryKind,
+        notes: term.notes?.trim() ?? prev?.notes ?? "",
+      });
+    }
+  }
+  return [...map.values()];
+}
 
 function makeShortId(): string {
   return randomUUID().replace(/-/g, "").slice(0, 16);
@@ -233,17 +339,20 @@ export class BookService {
   private readonly blobs: BlobStore;
   private readonly cfg: AppConfig;
   private readonly limits: FreeTierLimits;
+  private readonly chapterLeaseTtlMs: number;
 
   constructor(options: {
     db: AppDb;
     blobs?: BlobStore;
     cfg?: AppConfig;
     limits?: FreeTierLimits;
+    chapterLeaseTtlMs?: number;
   }) {
     this.db = options.db;
     this.cfg = options.cfg ?? getConfig();
     this.blobs = options.blobs ?? getBlobStore(this.cfg);
     this.limits = options.limits ?? FREE_TIER_LIMITS;
+    this.chapterLeaseTtlMs = options.chapterLeaseTtlMs ?? 5 * 60 * 1000;
   }
 
   async shelfStatus(
@@ -988,6 +1097,7 @@ export class BookService {
       chapterIndex: number;
       chunkIndex?: number;
       chunkWordTarget?: number;
+      lockToken?: string;
     }
   ): Promise<{
     bookId: string;
@@ -1021,59 +1131,217 @@ export class BookService {
       comment: string;
     }>;
     imageInstructions?: string;
+    lockToken?: string;
+  }> {
+    return this.getChunkPacketInternal(ownerEmail, input);
+  }
+
+  private async getChunkPacketInternal(
+    ownerEmail: string,
+    input: {
+      bookId: string;
+      chapterIndex: number;
+      chunkIndex?: number;
+      chunkWordTarget?: number;
+      lockToken?: string;
+    },
+    opts: { internalAdvance?: boolean } = {}
+  ): Promise<{
+    bookId: string;
+    chapterIndex: number;
+    chapterTitle: string;
+    register: BookRegister;
+    chunkIndex: number;
+    totalChunks: number;
+    allVerified: boolean;
+    sourceMd: string | null;
+    images?: Array<{ index: number; token: string; filename: string; alt: string }>;
+    activeGlossary: Array<{
+      en: string;
+      my: string;
+      kind: GlossaryTermKind;
+      notes: string;
+    }>;
+    suggestedNewTerms?: Array<{ term: string; count: number }>;
+    previousContextTail: string | null;
+    bookContext?: {
+      titleMy: string | null;
+      bookSummaryMy: string | null;
+      styleGuideMy: string | null;
+      register: BookRegister;
+    };
+    openReaderNotes: Array<{
+      id: string;
+      chapterIndex: number;
+      noteType: ReaderNoteType;
+      selectedText: string;
+      comment: string;
+    }>;
+    imageInstructions?: string;
+    lockToken?: string;
   }> {
     const book = await requireBookForOwner(this.db, ownerEmail, input.bookId);
-    const chapter = await requireChapter(this.db, book.id, input.chapterIndex);
+    const initialChapter = await requireChapter(this.db, book.id, input.chapterIndex);
 
-    const existingCount = await countChunksForChapter(this.db, chapter.id);
-    if (existingCount === 0) {
-      const extracted = await this.extractChapterFromSource(book, chapter, true);
-      const chunkLists = chunkBlocks(
-        extracted.blocks,
-        input.chunkWordTarget ?? DEFAULT_CHUNK_WORD_TARGET
-      );
-      await insertChunksIdempotent(
-        this.db,
-        chunkLists.map((cBlocks, idx) => ({
-          id: makeShortId(),
-          chapterId: chapter.id,
-          chunkIndex: idx + 1,
-          sourceMd: cBlocks.join("\n\n"),
-        }))
-      );
+    const existingCount = await countChunksForChapter(this.db, initialChapter.id);
+    const preExtracted =
+      existingCount === 0
+        ? await this.extractChapterFromSource(book, initialChapter, true)
+        : null;
 
-      await this.db
-        .update(chapters)
-        .set({
-          totalChunks: chunkLists.length,
-          sourceMd: chapter.sourceMd ?? extracted.sourceMd,
-          status: chapter.status === "unread" ? "in_progress" : chapter.status,
-          updatedAt: new Date(),
-        })
-        .where(eq(chapters.id, chapter.id));
-
-      if (book.status === "inbox") {
-        await this.db
-          .update(books)
-          .set({ status: "reading", updatedAt: new Date() })
-          .where(eq(books.id, book.id));
+    const txResult = await this.db.transaction(async (tx) => {
+      const txDb = tx as unknown as AppDb;
+      const [lockedChapter] = await tx
+        .select()
+        .from(chapters)
+        .where(eq(chapters.id, initialChapter.id))
+        .for("update");
+      if (!lockedChapter) {
+        throw new NotFoundError(`Chapter ${input.chapterIndex} not found`);
       }
-    }
 
-    const allChunks = await listChunksForChapter(this.db, chapter.id);
-    const totalChunks = allChunks.length;
-
-    let target: ChunkRow | undefined;
-    if (input.chunkIndex !== undefined) {
-      target = allChunks.find((c) => c.chunkIndex === input.chunkIndex);
-      if (!target) {
-        throw new NotFoundError(
-          `Chunk ${input.chunkIndex} not found in chapter ${input.chapterIndex}`
+      const countInTx = await countChunksForChapter(txDb, lockedChapter.id);
+      if (countInTx === 0) {
+        const extracted =
+          preExtracted ??
+          (await this.extractChapterFromSource(book, lockedChapter, true));
+        const chunkLists = chunkBlocks(
+          extracted.blocks,
+          input.chunkWordTarget ?? DEFAULT_CHUNK_WORD_TARGET
         );
+        await insertChunksIdempotent(
+          txDb,
+          chunkLists.map((cBlocks, idx) => ({
+            id: makeShortId(),
+            chapterId: lockedChapter.id,
+            chunkIndex: idx + 1,
+            sourceMd: cBlocks.join("\n\n"),
+          }))
+        );
+
+        await tx
+          .update(chapters)
+          .set({
+            totalChunks: chunkLists.length,
+            sourceMd: lockedChapter.sourceMd ?? extracted.sourceMd,
+            status:
+              lockedChapter.status === "unread" ? "in_progress" : lockedChapter.status,
+            updatedAt: new Date(),
+          })
+          .where(eq(chapters.id, lockedChapter.id));
+
+        if (book.status === "inbox") {
+          await tx
+            .update(books)
+            .set({ status: "reading", updatedAt: new Date() })
+            .where(eq(books.id, book.id));
+        }
       }
-    } else {
-      target = allChunks.find((c) => c.status !== "verified");
-    }
+
+      const allChunks = await listChunksForChapter(txDb, lockedChapter.id);
+
+      if (
+        input.chunkIndex === undefined &&
+        (lockedChapter.status === "ready" || lockedChapter.status === "read")
+      ) {
+        return {
+          kind: "already_finished" as const,
+          chapter: lockedChapter,
+          allChunks,
+          target: undefined as ChunkRow | undefined,
+          lockToken: undefined as string | undefined,
+        };
+      }
+
+      let target: ChunkRow | undefined;
+      if (input.chunkIndex !== undefined) {
+        target = allChunks.find((c) => c.chunkIndex === input.chunkIndex);
+        if (!target) {
+          throw new NotFoundError(
+            `Chunk ${input.chunkIndex} not found in chapter ${input.chapterIndex}`
+          );
+        }
+      } else {
+        target = allChunks.find((c) => c.status !== "verified");
+      }
+
+      if (!target) {
+        return {
+          kind: "all_verified" as const,
+          chapter: lockedChapter,
+          allChunks,
+          target: undefined as ChunkRow | undefined,
+          lockToken: undefined as string | undefined,
+        };
+      }
+
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const expiresAt = new Date(nowMs + this.chapterLeaseTtlMs).toISOString();
+      const chunk1 = allChunks.find((c) => c.chunkIndex === 1) ?? allChunks[0];
+      const activeLease = readActiveLease(chunk1, nowMs);
+
+      let nextLease: ChapterLease;
+      if (activeLease) {
+        if (input.lockToken && input.lockToken === activeLease.token) {
+          nextLease = {
+            ...activeLease,
+            chunkIndex: target.chunkIndex,
+            strictToken: opts.internalAdvance ? activeLease.strictToken : true,
+            expiresAt,
+          };
+        } else if (input.lockToken && input.lockToken !== activeLease.token) {
+          throw new SarOakError(
+            `Chapter ${input.chapterIndex} is currently locked by another active translation run (lease expires in ${leaseRemainingSec(activeLease, nowMs)}s). Do not start a duplicate translation or modify glossary terms.`,
+            409,
+            "chapter_locked"
+          );
+        } else if (
+          activeLease.strictToken ||
+          activeLease.chunkIndex === target.chunkIndex
+        ) {
+          throw new SarOakError(
+            `Chapter ${input.chapterIndex} is currently locked by another active translation run (lease expires in ${leaseRemainingSec(activeLease, nowMs)}s). Do not start a duplicate translation or modify glossary terms.`,
+            409,
+            "chapter_locked"
+          );
+        } else {
+          nextLease = {
+            ...activeLease,
+            chunkIndex: target.chunkIndex,
+            expiresAt,
+          };
+        }
+      } else {
+        nextLease = {
+          token: makeShortId(),
+          chunkIndex: target.chunkIndex,
+          strictToken: false,
+          acquiredAt: nowIso,
+          expiresAt,
+        };
+      }
+
+      if (chunk1) {
+        await tx
+          .update(chunks)
+          .set({
+            qaReportJson: withLeaseInQaReport(chunk1.qaReportJson, nextLease),
+          })
+          .where(eq(chunks.id, chunk1.id));
+      }
+
+      return {
+        kind: "ok" as const,
+        chapter: lockedChapter,
+        allChunks,
+        target,
+        lockToken: nextLease.token,
+      };
+    });
+
+    const { chapter, allChunks, target } = txResult;
+    const totalChunks = allChunks.length;
 
     const rawOpenNotes = await listReaderNotes(this.db, book.id, { status: "open" });
     rawOpenNotes.sort((a, b) => {
@@ -1102,7 +1370,10 @@ export class BookService {
         activeGlossary: [],
         previousContextTail: null,
         openReaderNotes,
-        imageInstructions: "All chunks in this chapter are verified. Call finish_chapter.",
+        imageInstructions:
+          txResult.kind === "already_finished"
+            ? "Chapter is already finished. Do not re-translate unless revising with reopen: true."
+            : "All chunks in this chapter are verified. Call finish_chapter.",
       };
     }
 
@@ -1186,6 +1457,7 @@ export class BookService {
               "Keep each [[IMG:N]] marker on its own line in its natural place (optionally [[IMG:N | Burmese caption]]); the server automatically binds each marker to its stored image.",
           }
         : {}),
+      ...(txResult.lockToken ? { lockToken: txResult.lockToken } : {}),
     };
   }
 
@@ -1196,6 +1468,7 @@ export class BookService {
       chapterIndex: number;
       chunkIndex: number;
       burmeseMd: string;
+      lockToken?: string;
       newGlossaryTerms?: Array<{
         en: string;
         my: string;
@@ -1224,169 +1497,300 @@ export class BookService {
     fixes: Record<string, number>;
     nextChunkIndex: number | null;
     nextChunkPacket?: Awaited<ReturnType<BookService["getChunkPacket"]>> | null;
-    finishedChapter?: Awaited<ReturnType<BookService["finishChapter"]>>;
+    finishedChapter?: FinishChapterResult;
     resolvedNotesCount?: number;
+    lockToken?: string;
   }> {
     const book = await requireBookForOwner(this.db, ownerEmail, input.bookId);
     const chapter = await requireChapter(this.db, book.id, input.chapterIndex);
 
-    if ((chapter.status === "ready" || chapter.status === "read") && !input.reopen) {
-      throw new InvalidStateError(
-        `Chapter ${input.chapterIndex} is already finished (${chapter.status}). Pass reopen: true to revise or polish a chunk.`
-      );
-    }
-
-    const chunk = await getChunk(this.db, chapter.id, input.chunkIndex);
-    if (!chunk) {
+    const preChunk = await getChunk(this.db, chapter.id, input.chunkIndex);
+    if (!preChunk) {
       throw new NotFoundError(
         `Chunk ${input.chunkIndex} not found in chapter ${input.chapterIndex}. Call get_chunk_packet first.`
       );
     }
 
-    if (input.newGlossaryTerms?.length) {
-      for (const term of input.newGlossaryTerms) {
-        const en = term.en.trim();
-        const my = term.my.trim();
-        if (en && my) {
-          await upsertGlossaryTerm(this.db, {
-            id: makeShortId(),
-            bookId: book.id,
-            enTerm: en,
-            myTerm: my,
-            kind: term.kind ?? "concept",
-            notes: term.notes?.trim() ?? "",
-            firstChapter: chapter.chapterIndex,
-          });
-        }
-      }
-    }
+    // Merge incoming glossary terms in memory for evaluation before acquiring the DB lock.
+    // Zero glossary or chunk rows are written if state/lease/anti-overwrite guards reject the call.
+    const existingGlossary = await listGlossaryTerms(this.db, book.id);
+    const mergedGlossaryEntries = mergeGlossaryEntriesForEval(
+      existingGlossary,
+      input.newGlossaryTerms
+    );
 
-    const glossaryAll = await listGlossaryTerms(this.db, book.id);
-
-    // Automatically rebind [[IMG:N]] tokens and evaluate deterministic Burmese fluency outside transactions
-    const reboundMd = rebindChunkImages(input.burmeseMd, chunk.sourceMd);
+    const reboundMd = rebindChunkImages(input.burmeseMd, preChunk.sourceMd);
     const evaluation = evaluateChunkFluency({
       burmeseMd: reboundMd,
-      sourceMd: chunk.sourceMd,
+      sourceMd: preChunk.sourceMd,
       register: book.register,
-      glossaryEntries: glossaryAll.map((g) => ({
-        en: g.enTerm,
-        my: g.myTerm,
-        kind: g.kind as GlossaryKind,
-        notes: g.notes,
-      })),
+      glossaryEntries: mergedGlossaryEntries,
     });
-
     const newChunkStatus = evaluation.passedGate ? "verified" : "needs_polish";
 
-    await this.db
-      .update(chunks)
-      .set({
-        translatedMd: evaluation.cleanedText,
-        fluencyScore: evaluation.fluencyScore,
-        qaReportJson: {
-          hardFails: evaluation.hardFails,
-          warnings: evaluation.warnings,
-          fixes: evaluation.fixes,
-        },
-        status: newChunkStatus,
-        updatedAt: new Date(),
-      })
-      .where(eq(chunks.id, chunk.id));
-
-    if (input.reopen && (chapter.status === "ready" || chapter.status === "read")) {
-      if (chapter.status === "ready") {
-        await this.db
-          .update(chapters)
-          .set({ status: "in_progress", updatedAt: new Date() })
-          .where(eq(chapters.id, chapter.id));
+    const txResult = await this.db.transaction(async (tx) => {
+      const txDb = tx as unknown as AppDb;
+      const [lockedChapter] = await tx
+        .select()
+        .from(chapters)
+        .where(eq(chapters.id, chapter.id))
+        .for("update");
+      if (!lockedChapter) {
+        throw new NotFoundError(`Chapter ${input.chapterIndex} not found`);
       }
-    } else if (chapter.status === "unread") {
-      await this.db
-        .update(chapters)
-        .set({ status: "in_progress", updatedAt: new Date() })
-        .where(eq(chapters.id, chapter.id));
-    }
 
-    let resolvedNotesCount = 0;
-    if (input.resolveNotes?.length) {
-      resolvedNotesCount = await resolveReaderNotes(
-        this.db,
-        book.id,
-        input.resolveNotes
+      const allChunks = await listChunksForChapter(txDb, lockedChapter.id);
+      const chunk1 = allChunks.find((c) => c.chunkIndex === 1) ?? allChunks[0];
+      const targetChunk = allChunks.find((c) => c.chunkIndex === input.chunkIndex);
+      if (!targetChunk) {
+        throw new NotFoundError(
+          `Chunk ${input.chunkIndex} not found in chapter ${input.chapterIndex}. Call get_chunk_packet first.`
+        );
+      }
+
+      if (
+        (lockedChapter.status === "ready" || lockedChapter.status === "read") &&
+        !input.reopen
+      ) {
+        throw new InvalidStateError(
+          `Chapter ${input.chapterIndex} is already finished (${lockedChapter.status}). Pass reopen: true to revise or polish a chunk.`
+        );
+      }
+
+      const nowMs = Date.now();
+      const now = new Date(nowMs);
+      const nowIso = now.toISOString();
+      const activeLease = readActiveLease(chunk1, nowMs);
+      if (activeLease) {
+        const wrongToken = Boolean(
+          input.lockToken && input.lockToken !== activeLease.token
+        );
+        const missingStrictToken = !input.lockToken && activeLease.strictToken;
+        const jumpingChunkWithoutToken =
+          !input.lockToken &&
+          !activeLease.strictToken &&
+          activeLease.chunkIndex > 0 &&
+          activeLease.chunkIndex !== targetChunk.chunkIndex &&
+          !input.reopen;
+        if (wrongToken || missingStrictToken || jumpingChunkWithoutToken) {
+          throw new SarOakError(
+            `Chapter ${input.chapterIndex} is currently locked by another active translation run (lease expires in ${leaseRemainingSec(activeLease, nowMs)}s). Refusing chunk write and glossary updates.`,
+            409,
+            "chapter_locked"
+          );
+        }
+      }
+
+      if (
+        targetChunk.status === "verified" &&
+        !input.reopen &&
+        targetChunk.translatedMd !== evaluation.cleanedText
+      ) {
+        throw new SarOakError(
+          `Chunk ${input.chunkIndex} of chapter ${input.chapterIndex} is already verified. Refusing to overwrite verified prose to prevent mixed-run corruption. Pass reopen: true only to revise.`,
+          409,
+          "chunk_already_verified"
+        );
+      }
+
+      if (input.newGlossaryTerms?.length) {
+        for (const term of input.newGlossaryTerms) {
+          const en = term.en.trim();
+          const my = term.my.trim();
+          if (en && my) {
+            await upsertGlossaryTerm(txDb, {
+              id: makeShortId(),
+              bookId: book.id,
+              enTerm: en,
+              myTerm: my,
+              kind: term.kind ?? "concept",
+              notes: term.notes?.trim() ?? "",
+              firstChapter: lockedChapter.chapterIndex,
+            });
+          }
+        }
+      }
+
+      const otherUnverified =
+        allChunks.find(
+          (c) => c.chunkIndex !== targetChunk.chunkIndex && c.status !== "verified"
+        ) ?? null;
+      const nextUnverified = evaluation.passedGate ? otherUnverified : targetChunk;
+      const willFinishInTx = Boolean(
+        input.finish && evaluation.passedGate && !otherUnverified
       );
-    }
+      const leaseToken = activeLease?.token ?? input.lockToken ?? makeShortId();
+      const nextStrictToken = Boolean(activeLease?.strictToken || input.lockToken);
+      const nextLease: ChapterLease | null = willFinishInTx
+        ? null
+        : {
+            token: leaseToken,
+            chunkIndex: !evaluation.passedGate
+              ? targetChunk.chunkIndex
+              : otherUnverified
+                ? input.includeNextPacket
+                  ? otherUnverified.chunkIndex
+                  : 0
+                : 0,
+            strictToken: nextStrictToken,
+            acquiredAt: activeLease?.acquiredAt ?? nowIso,
+            expiresAt: new Date(nowMs + this.chapterLeaseTtlMs).toISOString(),
+          };
 
-    const allChunks = await listChunksForChapter(this.db, chapter.id);
-    const nextUnverified = allChunks.find((c) => c.status !== "verified") ?? null;
+      const targetQaBase: Record<string, unknown> = {
+        hardFails: evaluation.hardFails,
+        warnings: evaluation.warnings,
+        fixes: evaluation.fixes,
+      };
+      const targetQa =
+        targetChunk.chunkIndex === 1
+          ? withLeaseInQaReport(targetQaBase, nextLease)
+          : targetQaBase;
 
-    let finishedChapter:
-      | Awaited<ReturnType<BookService["finishChapter"]>>
-      | undefined;
+      await tx
+        .update(chunks)
+        .set({
+          translatedMd: evaluation.cleanedText,
+          fluencyScore: evaluation.fluencyScore,
+          qaReportJson: targetQa,
+          status: newChunkStatus,
+          updatedAt: now,
+        })
+        .where(eq(chunks.id, targetChunk.id));
 
-    if (input.finish && evaluation.passedGate && !nextUnverified) {
-      finishedChapter = await this.finishChapter(ownerEmail, {
-        bookId: book.id,
-        chapterIndex: chapter.chapterIndex,
-        titleMy: input.finish.titleMy,
-        recapMy: input.finish.recapMy,
-        takeawaysMy: input.finish.takeawaysMy,
+      if (targetChunk.chunkIndex !== 1 && chunk1) {
+        await tx
+          .update(chunks)
+          .set({
+            qaReportJson: withLeaseInQaReport(chunk1.qaReportJson, nextLease),
+          })
+          .where(eq(chunks.id, chunk1.id));
+      }
+
+      if (
+        input.reopen &&
+        (lockedChapter.status === "ready" || lockedChapter.status === "read")
+      ) {
+        if (lockedChapter.status === "ready") {
+          await tx
+            .update(chapters)
+            .set({ status: "in_progress", updatedAt: now })
+            .where(eq(chapters.id, lockedChapter.id));
+        }
+      } else if (lockedChapter.status === "unread") {
+        await tx
+          .update(chapters)
+          .set({ status: "in_progress", updatedAt: now })
+          .where(eq(chapters.id, lockedChapter.id));
+      }
+
+      let resolvedNotesCount = 0;
+      if (input.resolveNotes?.length) {
+        resolvedNotesCount = await resolveReaderNotes(
+          txDb,
+          book.id,
+          input.resolveNotes
+        );
+      }
+
+      const refreshedChunks = allChunks.map((c) => {
+        if (c.id === targetChunk.id) {
+          return {
+            ...c,
+            translatedMd: evaluation.cleanedText,
+            fluencyScore: evaluation.fluencyScore,
+            qaReportJson: targetQa,
+            status: newChunkStatus as ChunkRow["status"],
+            updatedAt: now,
+          };
+        }
+        if (chunk1 && c.id === chunk1.id) {
+          return {
+            ...c,
+            qaReportJson: withLeaseInQaReport(c.qaReportJson, nextLease),
+          };
+        }
+        return c;
       });
-    }
+
+      let finishedChapter: FinishChapterResult | undefined;
+      if (willFinishInTx && input.finish) {
+        finishedChapter = await this.finishChapterInTx(
+          txDb,
+          book,
+          lockedChapter,
+          refreshedChunks,
+          {
+            titleMy: input.finish.titleMy,
+            recapMy: input.finish.recapMy,
+            takeawaysMy: input.finish.takeawaysMy,
+          }
+        );
+      }
+
+      return {
+        totalChunks: allChunks.length,
+        nextUnverified,
+        finishedChapter,
+        resolvedNotesCount,
+        lockToken: willFinishInTx ? undefined : leaseToken,
+        usedExplicitToken: nextStrictToken,
+      };
+    });
 
     let nextChunkPacket: Awaited<ReturnType<BookService["getChunkPacket"]>> | null =
       undefined as unknown as null;
 
-    if (input.includeNextPacket && evaluation.passedGate && nextUnverified) {
-      nextChunkPacket = await this.getChunkPacket(ownerEmail, {
-        bookId: book.id,
-        chapterIndex: chapter.chapterIndex,
-        chunkIndex: nextUnverified.chunkIndex,
-      });
+    if (
+      input.includeNextPacket &&
+      evaluation.passedGate &&
+      txResult.nextUnverified
+    ) {
+      nextChunkPacket = await this.getChunkPacketInternal(
+        ownerEmail,
+        {
+          bookId: book.id,
+          chapterIndex: chapter.chapterIndex,
+          chunkIndex: txResult.nextUnverified.chunkIndex,
+          lockToken: txResult.lockToken,
+        },
+        { internalAdvance: !txResult.usedExplicitToken }
+      );
     }
 
     return {
       bookId: book.id,
       chapterIndex: chapter.chapterIndex,
-      chunkIndex: chunk.chunkIndex,
-      totalChunks: allChunks.length,
+      chunkIndex: preChunk.chunkIndex,
+      totalChunks: txResult.totalChunks,
       passedGate: evaluation.passedGate,
       status: newChunkStatus,
       fluencyScore: evaluation.fluencyScore,
       hardFails: evaluation.hardFails,
       warnings: evaluation.warnings,
       fixes: evaluation.fixes,
-      nextChunkIndex: nextUnverified?.chunkIndex ?? null,
+      nextChunkIndex: txResult.nextUnverified?.chunkIndex ?? null,
       ...(input.includeNextPacket ? { nextChunkPacket: nextChunkPacket ?? null } : {}),
-      ...(finishedChapter ? { finishedChapter } : {}),
-      ...(resolvedNotesCount > 0 ? { resolvedNotesCount } : {}),
+      ...(txResult.finishedChapter ? { finishedChapter: txResult.finishedChapter } : {}),
+      ...(txResult.resolvedNotesCount > 0
+        ? { resolvedNotesCount: txResult.resolvedNotesCount }
+        : {}),
+      ...(txResult.lockToken ? { lockToken: txResult.lockToken } : {}),
     };
   }
 
-  async finishChapter(
-    ownerEmail: string,
+  private async finishChapterInTx(
+    tx: AppDb,
+    book: BookRow,
+    chapter: ChapterRow,
+    allChunks: ChunkRow[],
     input: {
-      bookId: string;
-      chapterIndex: number;
       titleMy: string;
       recapMy: string;
       takeawaysMy: string[];
       resolveNotes?: Array<{ id: string; resolutionNote?: string }>;
     }
-  ): Promise<{
-    bookId: string;
-    chapterIndex: number;
-    titleMy: string;
-    status: string;
-    readingMinutes: number;
-    wordCountMy: number;
-    readerUrl: string;
-    nextUntranslatedChapter: number | null;
-    resolvedNotesCount?: number;
-  }> {
-    const book = await requireBookForOwner(this.db, ownerEmail, input.bookId);
-    const chapter = await requireChapter(this.db, book.id, input.chapterIndex);
-
+  ): Promise<FinishChapterResult> {
     const rawTitle = input.titleMy.trim();
     const rawRecap = input.recapMy.trim();
     const rawTakeaways = input.takeawaysMy.map((t) => t.trim()).filter(Boolean);
@@ -1397,7 +1801,6 @@ export class BookService {
       );
     }
 
-    const allChunks = await listChunksForChapter(this.db, chapter.id);
     if (allChunks.length === 0) {
       throw new InvalidStateError("No chunks found for this chapter.");
     }
@@ -1442,7 +1845,8 @@ export class BookService {
         ? "read"
         : "ready";
 
-    await this.db
+    const now = new Date();
+    await tx
       .update(chapters)
       .set({
         titleMy: titleClean.cleanedText,
@@ -1452,32 +1856,42 @@ export class BookService {
         wordCountMy: counts.myanmarChars,
         readingMinutes: counts.readingMinutes,
         status: finalStatus,
-        updatedAt: new Date(),
+        updatedAt: now,
       })
       .where(eq(chapters.id, chapter.id));
+
+    const chunk1 = allChunks.find((c) => c.chunkIndex === 1) ?? allChunks[0];
+    if (chunk1?.qaReportJson && CHAPTER_LEASE_KEY in chunk1.qaReportJson) {
+      await tx
+        .update(chunks)
+        .set({
+          qaReportJson: withLeaseInQaReport(chunk1.qaReportJson, null),
+        })
+        .where(eq(chunks.id, chunk1.id));
+    }
 
     let resolvedNotesCount = 0;
     if (input.resolveNotes?.length) {
       resolvedNotesCount = await resolveReaderNotes(
-        this.db,
+        tx,
         book.id,
         input.resolveNotes
       );
     }
 
-    const summaries = await listChapterSummaries(this.db, book.id);
+    const summaries = await listChapterSummaries(tx, book.id);
     const nextUntranslated = computeNextUntranslated(summaries, book.currentChapter);
     const monotonicCurrent = Math.max(
       book.currentChapter,
       nextUntranslated ?? chapter.chapterIndex
     );
 
-    await this.db
+    await tx
       .update(books)
       .set({
         status: book.status === "inbox" ? "reading" : book.status,
         currentChapter: monotonicCurrent,
-        updatedAt: new Date(),
+        updatedAt: now,
       })
       .where(eq(books.id, book.id));
 
@@ -1492,6 +1906,59 @@ export class BookService {
       nextUntranslatedChapter: nextUntranslated,
       ...(resolvedNotesCount > 0 ? { resolvedNotesCount } : {}),
     };
+  }
+
+  async finishChapter(
+    ownerEmail: string,
+    input: {
+      bookId: string;
+      chapterIndex: number;
+      titleMy: string;
+      recapMy: string;
+      takeawaysMy: string[];
+      lockToken?: string;
+      resolveNotes?: Array<{ id: string; resolutionNote?: string }>;
+    }
+  ): Promise<FinishChapterResult> {
+    const book = await requireBookForOwner(this.db, ownerEmail, input.bookId);
+    const chapter = await requireChapter(this.db, book.id, input.chapterIndex);
+
+    return this.db.transaction(async (tx) => {
+      const txDb = tx as unknown as AppDb;
+      const [lockedChapter] = await tx
+        .select()
+        .from(chapters)
+        .where(eq(chapters.id, chapter.id))
+        .for("update");
+      if (!lockedChapter) {
+        throw new NotFoundError(`Chapter ${input.chapterIndex} not found`);
+      }
+
+      if (lockedChapter.status === "ready" || lockedChapter.status === "read") {
+        throw new InvalidStateError(
+          `Chapter ${input.chapterIndex} is already finished (${lockedChapter.status}).`
+        );
+      }
+
+      const allChunks = await listChunksForChapter(txDb, lockedChapter.id);
+      const nowMs = Date.now();
+      const chunk1 = allChunks.find((c) => c.chunkIndex === 1) ?? allChunks[0];
+      const activeLease = readActiveLease(chunk1, nowMs);
+      if (activeLease) {
+        if (
+          (input.lockToken && input.lockToken !== activeLease.token) ||
+          (!input.lockToken && activeLease.strictToken)
+        ) {
+          throw new SarOakError(
+            `Chapter ${input.chapterIndex} is currently locked by another active translation run (lease expires in ${leaseRemainingSec(activeLease, nowMs)}s). Refusing finish_chapter.`,
+            409,
+            "chapter_locked"
+          );
+        }
+      }
+
+      return this.finishChapterInTx(txDb, book, lockedChapter, allChunks, input);
+    });
   }
 
   async skipChapter(
@@ -1532,38 +1999,62 @@ export class BookService {
       throw new ValidationError("skip_chapter could not determine a chapter title.");
     }
 
-    await this.db
-      .update(chapters)
-      .set({
-        titleMy: titleClean.cleanedText,
-        recapMy: recapClean.cleanedText || rawRecap,
-        takeawaysJson: takeawaysClean,
+    return this.db.transaction(async (tx) => {
+      const txDb = tx as unknown as AppDb;
+      const [lockedChapter] = await tx
+        .select()
+        .from(chapters)
+        .where(eq(chapters.id, chapter.id))
+        .for("update");
+      if (!lockedChapter) {
+        throw new NotFoundError(`Chapter ${input.chapterIndex} not found`);
+      }
+
+      const allChunks = await listChunksForChapter(txDb, lockedChapter.id);
+      const chunk1 = allChunks.find((c) => c.chunkIndex === 1) ?? allChunks[0];
+      if (chunk1?.qaReportJson && CHAPTER_LEASE_KEY in chunk1.qaReportJson) {
+        await tx
+          .update(chunks)
+          .set({
+            qaReportJson: withLeaseInQaReport(chunk1.qaReportJson, null),
+          })
+          .where(eq(chunks.id, chunk1.id));
+      }
+
+      const now = new Date();
+      await tx
+        .update(chapters)
+        .set({
+          titleMy: titleClean.cleanedText,
+          recapMy: recapClean.cleanedText || rawRecap,
+          takeawaysJson: takeawaysClean,
+          status: "skipped",
+          updatedAt: now,
+        })
+        .where(eq(chapters.id, lockedChapter.id));
+
+      const summaries = await listChapterSummaries(txDb, book.id);
+      const nextUntranslated = computeNextUntranslated(summaries, book.currentChapter);
+
+      await tx
+        .update(books)
+        .set({
+          status: book.status === "inbox" ? "reading" : book.status,
+          currentChapter: Math.max(
+            book.currentChapter,
+            nextUntranslated ?? lockedChapter.chapterIndex
+          ),
+          updatedAt: now,
+        })
+        .where(eq(books.id, book.id));
+
+      return {
+        bookId: book.id,
+        chapterIndex: lockedChapter.chapterIndex,
         status: "skipped",
-        updatedAt: new Date(),
-      })
-      .where(eq(chapters.id, chapter.id));
-
-    const summaries = await listChapterSummaries(this.db, book.id);
-    const nextUntranslated = computeNextUntranslated(summaries, book.currentChapter);
-
-    await this.db
-      .update(books)
-      .set({
-        status: book.status === "inbox" ? "reading" : book.status,
-        currentChapter: Math.max(
-          book.currentChapter,
-          nextUntranslated ?? chapter.chapterIndex
-        ),
-        updatedAt: new Date(),
-      })
-      .where(eq(books.id, book.id));
-
-    return {
-      bookId: book.id,
-      chapterIndex: chapter.chapterIndex,
-      status: "skipped",
-      nextUntranslatedChapter: nextUntranslated,
-    };
+        nextUntranslatedChapter: nextUntranslated,
+      };
+    });
   }
 
   async manageGlossary(

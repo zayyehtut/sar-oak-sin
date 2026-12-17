@@ -38,10 +38,10 @@ Whenever `openReaderNotes` appears in `start_book`, `get_chunk_packet`, or the u
 
 ## Stage 3 — Chapter Translation Loop
 
-1. **Fetch chunk:** Call `get_chunk_packet` (`chunk_word_target` ~1500 default, range `400`–`2200`). It provides `sourceMd`, `bookContext` (on chunk 1), `activeGlossary`, `suggestedNewTerms`, `previousContextTail`, and `openReaderNotes`.
+1. **Fetch chunk:** Call `get_chunk_packet` (`chunk_word_target` ~1500 default, range `400`–`2200`). It provides `lockToken`, `sourceMd`, `bookContext` (on chunk 1), `activeGlossary`, `suggestedNewTerms`, `previousContextTail`, and `openReaderNotes`. Keep `lockToken` for the entire chapter and pass it as `lock_token` on every subsequent `save_and_verify_chunk`, `get_chunk_packet`, and `finish_chapter` call for that chapter.
 2. **Translate faithfully:** Keep every paragraph without summarizing or skipping. Honor locked `"concept"` glossary terms (`person`/`place`/`other` terms act as consistency hints) and keep fenced code blocks and URLs verbatim.
 3. **Preserve image markers:** Keep every `[[IMG:N]]` marker (optionally with a Burmese caption: `[[IMG:N | မြန်မာပုံစာ]]`) on its own line in its natural position. Never invent image filenames or HTML comments.
-4. **Save, verify, and finish:** Call `save_and_verify_chunk` with `include_next_packet: true` and any newly established `new_glossary_terms`. On the final chunk (`chunkIndex === totalChunks`), include `finish: { title_my, recap_my, takeaways_my: [3 crisp bullets] }` to verify and publish the chapter in one call. If `passedGate` is `false`, inspect `hardFails`, refine the prose, and re-submit.
+4. **Save, verify, and finish:** Call `save_and_verify_chunk` with `lock_token`, `include_next_packet: true`, and any newly established `new_glossary_terms`. On the final chunk (`chunkIndex === totalChunks`), include `finish: { title_my, recap_my, takeaways_my: [3 crisp bullets] }` to verify and publish the chapter in one call. If `passedGate` is `false`, inspect `hardFails`, refine the prose, and re-submit with the same `lock_token`. If any tool returns `409` (`chapter_locked`, `chunk_already_verified`, or `invalid_state`), stop immediately—never retry, pass `reopen: true`, or add glossary terms.
 5. **Fast skip:** Use `skip_chapter` (`book_id`, `chapter_index`, optional metadata) for optional front/back matter.
 6. **Report to reader:** Summarize in warm Burmese with the exact `readerUrl`, a short preview, and offer to continue to `nextUntranslatedChapter`.
 
@@ -51,9 +51,9 @@ Whenever `openReaderNotes` appears in `start_book`, `get_chunk_packet`, or the u
 
 - `shelf_status(status_filter?)` — Lists books, `setupCompleted`, `openNotesCount`, progress, and storage quota.
 - `start_book(book_id, mode?, ...)` — Runs `"digest"`, `"configure"`, or `"status"`.
-- `get_chunk_packet(book_id, chapter_index, chunk_index?, chunk_word_target?)` — Returns source chunk, `[[IMG:N]]` markers, `bookContext`, `activeGlossary`, `suggestedNewTerms`, and `openReaderNotes`.
-- `save_and_verify_chunk(book_id, chapter_index, chunk_index, burmese_md, new_glossary_terms?, resolve_notes?, reopen?, include_next_packet?, finish?)` — Saves, auto-binds `[[IMG:N]]`, runs deterministic QA, resolves notes, and optionally finishes the chapter in one call.
-- `finish_chapter(book_id, chapter_index, title_my, recap_my, takeaways_my, resolve_notes?)` — Explicitly stitches a chapter if not finished on the last chunk.
+- `get_chunk_packet(book_id, chapter_index, chunk_index?, chunk_word_target?, lock_token?)` — Returns source chunk, exclusive `lockToken`, `[[IMG:N]]` markers, `bookContext`, `activeGlossary`, `suggestedNewTerms`, and `openReaderNotes`.
+- `save_and_verify_chunk(book_id, chapter_index, chunk_index, burmese_md, lock_token?, new_glossary_terms?, resolve_notes?, reopen?, include_next_packet?, finish?)` — Saves, auto-binds `[[IMG:N]]`, runs deterministic QA, resolves notes, and optionally finishes the chapter in one call.
+- `finish_chapter(book_id, chapter_index, title_my, recap_my, takeaways_my, lock_token?, resolve_notes?)` — Explicitly stitches a chapter if not finished on the last chunk.
 - `skip_chapter(book_id, chapter_index, title_my?, recap_my?, takeaways_my?)` — Marks front/back matter skipped.
 - `manage_glossary(book_id, action, terms?, style_guide_my?, resolve_notes?)` — Lists/upserts/deletes glossary terms, updates `style_guide_my`, and resolves notes.
 

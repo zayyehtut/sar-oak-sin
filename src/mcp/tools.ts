@@ -171,7 +171,7 @@ export function registerSarOakTools(
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
-        idempotentHint: true,
+        idempotentHint: false,
       },
     },
     async (
@@ -222,7 +222,7 @@ export function registerSarOakTools(
     {
       title: "Get Chunk Packet",
       description:
-        "Extract or fetch the next unverified source chunk (~1500 words) with [[IMG:N]] image markers, active glossary, candidate terms, open reader comments, and chunk-1 book context.",
+        "Extract or fetch the next unverified source chunk (~1500 words) with [[IMG:N]] image markers, active glossary, candidate terms, open reader comments, chunk-1 book context, and an exclusive chapter lockToken. Echo lockToken as lock_token on subsequent calls for this chapter; stop immediately without retrying if chapter_locked (409) is returned.",
       inputSchema: z.object({
         book_id: z.string().min(1),
         chapter_index: z.number().int().min(1),
@@ -234,14 +234,19 @@ export function registerSarOakTools(
           .max(2200)
           .optional()
           .describe("Target words per chunk (default 1500; up to 2200 for fewer round-trips)."),
+        lock_token: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Echo the lockToken returned by an earlier call in the same chapter translation run."),
       }),
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
-        idempotentHint: true,
+        idempotentHint: false,
       },
     },
-    async ({ book_id, chapter_index, chunk_index, chunk_word_target }, ctx) => {
+    async ({ book_id, chapter_index, chunk_index, chunk_word_target, lock_token }, ctx) => {
       try {
         const owner = ownerEmailFromCtx(ctx);
         const service = await resolveService();
@@ -250,6 +255,7 @@ export function registerSarOakTools(
           chapterIndex: chapter_index,
           chunkIndex: chunk_index,
           chunkWordTarget: chunk_word_target,
+          lockToken: lock_token,
         });
         return okResult(data);
       } catch (error) {
@@ -263,12 +269,17 @@ export function registerSarOakTools(
     {
       title: "Save & Verify Burmese Chunk",
       description:
-        "Save a translated Burmese chunk (with [[IMG:N]] auto-bound), run Burmese fluency QA, optionally resolve reader comments, finish the chapter in 1 step on the final chunk, or return the next chunk inline.",
+        "Save a translated Burmese chunk (with [[IMG:N]] auto-bound), run Burmese fluency QA, optionally resolve reader comments, finish the chapter in 1 step on the final chunk, or return the next chunk inline. Always pass lock_token from get_chunk_packet; never retry or set reopen: true if chapter_locked or chunk_already_verified (409) is returned.",
       inputSchema: z.object({
         book_id: z.string().min(1),
         chapter_index: z.number().int().min(1),
         chunk_index: z.number().int().min(1),
         burmese_md: z.string().min(1),
+        lock_token: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Exclusive chapter lockToken returned by get_chunk_packet."),
         new_glossary_terms: z
           .array(
             z.object({
@@ -283,7 +294,7 @@ export function registerSarOakTools(
         reopen: z
           .boolean()
           .default(false)
-          .describe("Set true to polish or revise a chunk in an already ready/read chapter."),
+          .describe("Set true only when intentionally revising a chunk in an already ready/read chapter."),
         include_next_packet: z
           .boolean()
           .default(true)
@@ -302,7 +313,7 @@ export function registerSarOakTools(
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
-        idempotentHint: true,
+        idempotentHint: false,
       },
     },
     async (
@@ -311,6 +322,7 @@ export function registerSarOakTools(
         chapter_index,
         chunk_index,
         burmese_md,
+        lock_token,
         new_glossary_terms,
         resolve_notes,
         reopen,
@@ -327,6 +339,7 @@ export function registerSarOakTools(
           chapterIndex: chapter_index,
           chunkIndex: chunk_index,
           burmeseMd: burmese_md,
+          lockToken: lock_token,
           newGlossaryTerms: new_glossary_terms,
           resolveNotes: mapResolveNotes(resolve_notes),
           reopen,
@@ -358,16 +371,21 @@ export function registerSarOakTools(
         title_my: z.string().min(1),
         recap_my: z.string().min(1),
         takeaways_my: z.array(z.string().min(1)).length(3),
+        lock_token: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Exclusive chapter lockToken returned by get_chunk_packet / save_and_verify_chunk."),
         resolve_notes: ResolveNotesSchema,
       }),
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
-        idempotentHint: true,
+        idempotentHint: false,
       },
     },
     async (
-      { book_id, chapter_index, title_my, recap_my, takeaways_my, resolve_notes },
+      { book_id, chapter_index, title_my, recap_my, takeaways_my, lock_token, resolve_notes },
       ctx
     ) => {
       try {
@@ -379,6 +397,7 @@ export function registerSarOakTools(
           titleMy: title_my,
           recapMy: recap_my,
           takeawaysMy: takeaways_my,
+          lockToken: lock_token,
           resolveNotes: mapResolveNotes(resolve_notes),
         });
         return okResult(data);
@@ -404,7 +423,7 @@ export function registerSarOakTools(
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
-        idempotentHint: true,
+        idempotentHint: false,
       },
     },
     async ({ book_id, chapter_index, title_my, recap_my, takeaways_my }, ctx) => {

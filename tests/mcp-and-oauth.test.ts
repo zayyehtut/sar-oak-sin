@@ -240,9 +240,15 @@ describe("OAuth 2.1 RFC 9728 Metadata, CORS, Verifier & Streamable HTTP MCP", ()
     );
     expect(listRes.status).toBe(200);
     const listJson = parseJsonRpcPayload(await listRes.text()) as {
-      result?: { tools?: Array<{ name: string }> };
+      result?: {
+        tools?: Array<{
+          name: string;
+          annotations?: { idempotentHint?: boolean; readOnlyHint?: boolean };
+        }>;
+      };
     };
-    const toolNames = (listJson.result?.tools ?? []).map((t) => t.name).sort();
+    const tools = listJson.result?.tools ?? [];
+    const toolNames = tools.map((t) => t.name).sort();
     expect(toolNames).toEqual([
       "finish_chapter",
       "get_chunk_packet",
@@ -252,6 +258,19 @@ describe("OAuth 2.1 RFC 9728 Metadata, CORS, Verifier & Streamable HTTP MCP", ()
       "skip_chapter",
       "start_book",
     ]);
+    const byName = new Map(tools.map((t) => [t.name, t]));
+    expect(byName.get("shelf_status")?.annotations?.idempotentHint).toBe(true);
+    expect(byName.get("shelf_status")?.annotations?.readOnlyHint).toBe(true);
+    for (const mutatingTool of [
+      "start_book",
+      "get_chunk_packet",
+      "save_and_verify_chunk",
+      "finish_chapter",
+      "skip_chapter",
+      "manage_glossary",
+    ]) {
+      expect(byName.get(mutatingTool)?.annotations?.idempotentHint).toBe(false);
+    }
 
     const callRes = await harness.handlers.POST(
       new Request(`${PUBLIC_BASE}/mcp`, {

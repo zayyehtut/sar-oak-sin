@@ -7,7 +7,7 @@ Track upcoming application fixes and baseline harness cleanups here.
 
 ## P0 — Critical (Security, Auth, Data Loss, Broken Core Flows)
 
-- [ ] _(Add P0 items here before starting application bug fixes)_
+- [x] **Duplicate Background MCP Runs (`409` races & mixed chunks):** Added Postgres `FOR UPDATE` chapter row locking and a token-bound `_chapterLease` across `get_chunk_packet`, `save_and_verify_chunk`, and `finish_chapter`, moved fluency evaluation and glossary merging ahead of DB writes so rejected shadow runs write zero glossary/chunk rows, added `chunk_already_verified` anti-overwrite protection, marked stateful MCP tools `idempotentHint: false`, and documented `lock_token` + stop-on-409 in `skill/SKILL.md`.
 
 ## P1 — High (Reliability, Boundaries, User-Facing Bugs)
 

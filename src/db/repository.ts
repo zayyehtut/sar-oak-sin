@@ -392,8 +392,37 @@ export async function upsertGlossaryTerm(
       firstChapter: input.firstChapter,
       updatedAt: now,
     })
+    .onConflictDoNothing()
     .returning();
-  return inserted!;
+  if (inserted) {
+    return inserted;
+  }
+
+  const [raced] = await db
+    .select()
+    .from(glossaryTerms)
+    .where(
+      and(
+        eq(glossaryTerms.bookId, input.bookId),
+        sql`lower(${glossaryTerms.enTerm}) = lower(${input.enTerm})`
+      )
+    )
+    .limit(1);
+  if (!raced) {
+    throw new Error(`Glossary upsert conflict lookup failed for ${input.enTerm}`);
+  }
+  const [racedUpdated] = await db
+    .update(glossaryTerms)
+    .set({
+      enTerm: input.enTerm,
+      myTerm: input.myTerm,
+      ...(input.kind ? { kind: input.kind } : {}),
+      notes: input.notes,
+      updatedAt: now,
+    })
+    .where(eq(glossaryTerms.id, raced.id))
+    .returning();
+  return racedUpdated!;
 }
 
 export async function deleteGlossaryTerm(
